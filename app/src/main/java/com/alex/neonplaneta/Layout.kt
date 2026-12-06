@@ -37,6 +37,13 @@ object Layout {
     const val BAR_MIN = 16f
     const val BAR_MAX = 100f
 
+    // Planet in the video (tap target) and the cable that links it to the monitor
+    const val PLANET_X = 720f
+    const val PLANET_Y = 1580f
+    const val PLANET_R = 300f
+    const val CABLE_TOP = 1070f
+    const val CABLE_BOTTOM = 1285f
+
     fun sx(localX: Float) = CARD_X + localX
     fun sy(localY: Float) = CARD_Y + localY
 }

@@ -1,6 +1,11 @@
 package com.alex.neonplaneta
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.app.WallpaperManager
+import android.content.Intent
+import android.os.Build
+import android.provider.CalendarContract
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Bundle
@@ -66,10 +71,23 @@ class NeonWallpaperService : WallpaperService() {
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
-        /** Taps on empty home-screen space are forwarded by the launcher; map them to the card buttons. */
+        /** Taps on empty home-screen space are forwarded by the launcher. */
         private fun handleTap(px: Float, py: Float) {
             val x = px / surfaceW * Layout.DW
             val y = py / surfaceH * Layout.DH
+
+            // the planet switches the monitor to the next widget
+            if (hypot(x - Layout.PLANET_X, y - Layout.PLANET_Y) <= Layout.PLANET_R + 40f) {
+                renderer.requestSwitch()
+                return
+            }
+            val inCard = x in Layout.CARD_X..(Layout.CARD_X + Layout.CARD_W) &&
+                y in Layout.CARD_Y..(Layout.CARD_Y + Layout.CARD_H)
+            if (renderer.isAgendaPage && inCard) {
+                openCalendar()
+                return
+            }
+            if (!renderer.isMusicPage) return
             val cy = Layout.sy(Layout.CTRL_Y)
             fun near(cx: Float, r: Float) = hypot(x - cx, y - cy) <= r
             val coverL = Layout.sx(Layout.COVER_X)
@@ -79,6 +97,24 @@ class NeonWallpaperService : WallpaperService() {
                 near(Layout.sx(Layout.PREV_X), 95f) -> music.previous()
                 near(Layout.sx(Layout.NEXT_X), 95f) -> music.next()
                 x in coverL..(coverL + Layout.COVER_S) && y in coverT..(coverT + Layout.COVER_S) -> music.openApp()
+            }
+        }
+
+        private fun openCalendar() {
+            val ctx = this@NeonWallpaperService
+            val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
+                .appendPath(System.currentTimeMillis().toString()).build()
+            val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                val pi = PendingIntent.getActivity(ctx, 7, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                val opts = if (Build.VERSION.SDK_INT >= 34) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                        .toBundle()
+                } else null
+                pi.send(ctx, 0, null, null, null, null, opts)
+            } catch (_: Exception) {
+                try { startActivity(intent) } catch (_: Exception) { }
             }
         }
 

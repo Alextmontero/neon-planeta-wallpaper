@@ -14,7 +14,6 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import com.alex.neonplaneta.Layout.CARD_H
-import com.alex.neonplaneta.Layout.CARD_MARGIN
 import com.alex.neonplaneta.Layout.CARD_W
 import kotlin.math.max
 
@@ -34,13 +33,8 @@ class CardPainter(ctx: Context) {
 
     private val filter = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-    fun paint(scale: Float, s: MusicTracker.Snapshot, positionMs: Long): Bitmap {
-        val bw = max(2, ((CARD_W + 2 * CARD_MARGIN) * scale).toInt())
-        val bh = max(2, ((CARD_H + 2 * CARD_MARGIN) * scale).toInt())
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.scale(scale, scale)
-        c.translate(CARD_MARGIN, CARD_MARGIN)
+    /** Paints in card-local coordinates (the canvas is already scaled and offset by the margin). */
+    fun draw(c: Canvas, s: MusicTracker.Snapshot, positionMs: Long) {
 
         val card = RectF(0f, 0f, CARD_W, CARD_H)
         val radius = 44f
@@ -127,8 +121,6 @@ class CardPainter(ctx: Context) {
         c.drawPath(iconPath(if (s.playing) PAUSE else PLAY, Layout.PLAY_X, Layout.CTRL_Y, 56f), icon)
         c.drawPath(iconPath(PREV, Layout.PREV_X, Layout.CTRL_Y, 64f), icon)
         c.drawPath(iconPath(NEXT, Layout.NEXT_X, Layout.CTRL_Y, 64f), icon)
-
-        return bmp
     }
 
     /** Cheap, smooth blur: downscale hard, then upscale twice with bilinear filtering. */
