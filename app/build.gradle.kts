@@ -11,15 +11,27 @@ android {
         applicationId = "com.alex.neonplaneta"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // every GitHub Actions build gets a higher number, so it installs over the previous one
+        val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = build
+        versionName = "1.$build"
+    }
+
+    signingConfigs {
+        // Fixed key kept in the repo: all builds share the same signature, so updates install
+        // over the previous version (personal sideloaded app, not for the Play Store).
+        create("neon") {
+            storeFile = file("neon-release.jks")
+            storePassword = "neonplaneta"
+            keyAlias = "neon"
+            keyPassword = "neonplaneta"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Personal sideloaded build: signed with the debug key so it installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("neon")
         }
     }
 
