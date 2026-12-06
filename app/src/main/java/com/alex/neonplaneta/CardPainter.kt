@@ -33,25 +33,45 @@ class CardPainter(ctx: Context) {
 
     private val filter = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-    /** Paints in card-local coordinates (the canvas is already scaled and offset by the margin). */
-    fun draw(c: Canvas, s: MusicTracker.Snapshot, positionMs: Long) {
+    /**
+     * Paints in card-local coordinates (the canvas is already scaled and offset by the margin).
+     * layer: PHOTO = blurred cover background + cover (never recoloured by themes), UI = everything else.
+     */
+    fun draw(c: Canvas, s: MusicTracker.Snapshot, positionMs: Long, layer: Int = ALL) {
+        val photo = layer != UI
+        val ui = layer != PHOTO
 
         val card = RectF(0f, 0f, CARD_W, CARD_H)
         val radius = 44f
         val clip = Path().apply { addRoundRect(card, radius, radius, Path.Direction.CW) }
-
-        // --- background: the cover itself, heavily blurred and darkened
-        c.save()
-        c.clipPath(clip)
         val art = s.art
-        if (art != null) {
-            c.drawBitmap(blurredFor(art), null, card, filter)
-            c.drawColor(0x8C0A0614.toInt())
-        } else {
-            c.drawColor(0xFF1A0F33.toInt())
+
+        // --- background: the cover itself, heavily blurred and darkened (or a plain dark card)
+        if ((photo && art != null) || (ui && art == null)) {
+            c.save()
+            c.clipPath(clip)
+            if (art != null) {
+                c.drawBitmap(blurredFor(art), null, card, filter)
+                c.drawColor(0x8C0A0614.toInt())
+            } else {
+                c.drawColor(0xFF1A0F33.toInt())
+            }
+            c.drawColor(0x66060312)
+            c.restore()
         }
-        c.drawColor(0x66060312)
-        c.restore()
+
+        val coverR = RectF(Layout.COVER_X, Layout.COVER_Y, Layout.COVER_X + Layout.COVER_S, Layout.COVER_Y + Layout.COVER_S)
+        if (photo && art != null) {
+            val shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val k = max(coverR.width() / art.width, coverR.height() / art.height)
+            val m = Matrix()
+            m.setScale(k, k)
+            m.postTranslate(coverR.left + (coverR.width() - art.width * k) / 2f, coverR.top + (coverR.height() - art.height * k) / 2f)
+            shader.setLocalMatrix(m)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+            c.drawRoundRect(coverR, 26f, 26f, p)
+        }
+        if (!ui) return
 
         // --- neon border
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -62,23 +82,19 @@ class CardPainter(ctx: Context) {
         }
         c.drawRoundRect(card, radius, radius, border)
 
-        // --- cover
-        val coverR = RectF(Layout.COVER_X, Layout.COVER_Y, Layout.COVER_X + Layout.COVER_S, Layout.COVER_Y + Layout.COVER_S)
-        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF2A1450.toInt()
-            setShadowLayer(22f, 0f, 0f, 0x997DF9FF.toInt())
-        }
-        c.drawRoundRect(coverR, 26f, 26f, glow)
+        // --- cover frame glow (the picture itself is in the photo layer)
         if (art != null) {
-            val shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            val k = max(coverR.width() / art.width, coverR.height() / art.height)
-            val m = Matrix()
-            m.setScale(k, k)
-            m.postTranslate(coverR.left + (coverR.width() - art.width * k) / 2f, coverR.top + (coverR.height() - art.height * k) / 2f)
-            shader.setLocalMatrix(m)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
-            c.drawRoundRect(coverR, 26f, 26f, p)
+            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 3f; color = 0x887DF9FF.toInt()
+                setShadowLayer(20f, 0f, 0f, 0x997DF9FF.toInt())
+            }
+            c.drawRoundRect(coverR, 26f, 26f, ringP)
         } else {
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF2A1450.toInt()
+                setShadowLayer(22f, 0f, 0f, 0x997DF9FF.toInt())
+            }
+            c.drawRoundRect(coverR, 26f, 26f, glow)
             val note = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFF7DF9FF.toInt(); textSize = 150f; textAlign = Paint.Align.CENTER
                 setShadowLayer(18f, 0f, 0f, 0xAA7DF9FF.toInt())
@@ -158,6 +174,9 @@ class CardPainter(ctx: Context) {
     }
 
     companion object {
+        const val ALL = 0
+        const val PHOTO = 1
+        const val UI = 2
         private val PLAY = arrayOf(floatArrayOf(28f, 12f, 88f, 50f, 28f, 88f))
         private val PAUSE = arrayOf(
             floatArrayOf(18f, 10f, 40f, 10f, 40f, 90f, 18f, 90f),

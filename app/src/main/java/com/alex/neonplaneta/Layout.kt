@@ -39,7 +39,7 @@ object Layout {
 
     // Planet in the video (tap target) and the cable that links it to the monitor
     const val PLANET_X = 720f
-    const val PLANET_Y = 1580f
+    const val PLANET_Y = 1590f
     const val PLANET_R = 300f
     const val CABLE_TOP = 1070f
     const val CABLE_BOTTOM = 1285f

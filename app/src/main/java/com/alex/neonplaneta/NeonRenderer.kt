@@ -1,35 +1,34 @@
 package com.alex.neonplaneta
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
-import android.opengl.GLUtils
+import android.os.BatteryManager
 import android.os.SystemClock
 import android.view.Surface
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.max
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Draws, every video frame (~30 fps, only while visible):
- *  1. the planet video (full screen, hardware decoded),
- *  2. the current monitor panel (a bitmap repainted only when its content changes),
- *  3. for the music panel: progress fill, knob and visualizer bars, smooth every frame,
- *  4. the "CRT" transition when the planet is tapped.
+ * Draws, every video frame (only while visible):
+ *  1. the planet video (hardware decoded, colour theme + brightness applied in the shader),
+ *  2. the current monitor panel (bitmaps repainted only when their content changes),
+ *  3. for the music panel: progress fill, knob and visualizer bars,
+ *  4. transitions between panels (5 styles) and the radial widget menu.
  */
 class NeonRenderer(
     private val ctx: Context,
@@ -42,26 +41,45 @@ class NeonRenderer(
     @Volatile private var visible = false
     @Volatile private var frameAvailable = false
     @Volatile private var switchRequested = false
+    @Volatile private var jumpRequested = -1
+    @Volatile private var lastRenderAt = 0L
 
+    private val gl = GlKit()
     private var width = 1
     private var height = 1
 
+    // ---- video
     private var videoTex = 0
     private var surfaceTexture: SurfaceTexture? = null
     private var surface: Surface? = null
     private var player: MediaPlayer? = null
+    @Volatile private var prepared = false
     private val texMatrix = FloatArray(16)
 
-    private var progOes = 0
-    private var prog2d = 0
-
-    private var cardTex = 0
-    private var nextTex = 0
+    // ---- textures
+    private var uiCur = 0
+    private var photoCur = 0
+    private var uiNext = 0
+    private var photoNext = 0
+    private var hasPhotoCur = false
+    private var hasPhotoNext = false
+    private var emptyTex = 0
     private var barTex = 0
     private var dotTex = 0
     private var gradTex = 0
-    private var lineTex = 0
     private var ringTex = 0
+    private val bubbleTex = HashMap<String, Int>()
+
+    // ---- settings (live: the setup screen writes, we listen)
+    @Volatile var settings: Settings = Settings.load(ctx)
+        private set
+    @Volatile private var speedDirty = true
+    @Volatile private var pagesDirty = false
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        settings = Settings.load(ctx)
+        speedDirty = true
+        if (key == "order" || key?.startsWith("on_") == true) pagesDirty = true
+    }
 
     // ---- panels
     private val weather = WeatherSource(ctx)
@@ -80,62 +98,115 @@ class NeonRenderer(
     // ---- transition
     @Volatile private var transStart = -1L
     private var transTo = 0
-    private var swapped = false
-    private var squashY = 1f
-    private var bright = 1f
+    private var transMs = 700
+    private var transStyle = 0
 
-    private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    // ---- radial menu
+    @Volatile private var menuOpenedAt = -1L
+    @Volatile private var menuClosingAt = -1L
+
+    // ---- theme colours (smoothly animated, e.g. when the album cover changes)
+    private var curA = Theme.ALL[0].colA
+    private var curB = Theme.ALL[0].colB
+    private var coverVersion = -1
+    private var coverA = curA
+    private var coverB = curB
+
+    // ---- automation
+    private var lastSwitchAt = SystemClock.elapsedRealtime()
+    private var wasPlaying: Boolean? = null
+    @Volatile private var saverActive = false
+    private var lastBatteryCheck = 0L
 
     init {
         Neon.init(ctx)
-        allPanels = linkedMapOf(
-            Prefs.P_MUSIC to MusicPanel(ctx, music),
-            Prefs.P_WEATHER to WeatherPanel(ctx, weather),
-            Prefs.P_AGENDA to AgendaPanel(ctx, agenda),
-            Prefs.P_SYSTEM to SystemPanel(ctx),
-            Prefs.P_SKY to SkyPanel(ctx),
-        )
+        allPanels = createPanels(ctx, music, weather, agenda)
         pages = loadPages()
         val saved = Prefs.of(ctx).getString("page", Prefs.P_MUSIC)
         index = pages.indexOfFirst { it.key == saved }.coerceAtLeast(0)
+        Prefs.of(ctx).registerOnSharedPreferenceChangeListener(prefListener)
     }
 
     private fun loadPages() = Prefs.enabled(ctx).mapNotNull { allPanels[it] }
 
+    private val transitioning: Boolean get() = transStart >= 0
+
     /** True when the music card is fully on screen (so its buttons can be tapped). */
-    val isMusicPage: Boolean get() = current.key == Prefs.P_MUSIC && transStart < 0
-    val isAgendaPage: Boolean get() = current.key == Prefs.P_AGENDA && transStart < 0
+    val isMusicPage: Boolean get() = current.key == Prefs.P_MUSIC && !transitioning && !menuOpen
+    val isAgendaPage: Boolean get() = current.key == Prefs.P_AGENDA && !transitioning && !menuOpen
+    val menuOpen: Boolean get() = menuOpenedAt >= 0 && menuClosingAt < 0
 
-    // ---------------------------------------------------------------- lifecycle
+    // ---------------------------------------------------------------- commands (main thread)
 
-    fun onVisible(v: Boolean) {
-        visible = v
-        try {
-            if (v) player?.start() else player?.pause()
-        } catch (_: IllegalStateException) { }
-        if (!v) bands.enable(false)
-        if (v) {
-            // pick up changes made in the setup screen (enabled widgets)
-            val keep = current.key
-            val fresh = loadPages()
-            if (fresh.map { it.key } != pages.map { it.key }) {
-                pages = fresh
-                index = fresh.indexOfFirst { it.key == keep }.coerceAtLeast(0)
-            }
-            agenda.invalidate()
-            cardDirty = true
-            requestRender()
-        }
-    }
-
-    /** Called from the main thread when the planet is tapped. */
     fun requestSwitch() {
         if (pages.size < 2) return
         switchRequested = true
         requestRender()
     }
 
+    fun jumpTo(i: Int) {
+        closeMenu()
+        if (i in pages.indices && i != index) {
+            jumpRequested = i
+            requestRender()
+        }
+    }
+
+    fun toggleMenu() {
+        if (menuOpen) closeMenu() else if (pages.size > 1) {
+            menuOpenedAt = SystemClock.elapsedRealtime()
+            menuClosingAt = -1L
+            requestRender()
+        }
+    }
+
+    fun closeMenu() {
+        if (menuOpen) {
+            menuClosingAt = SystemClock.elapsedRealtime()
+            requestRender()
+        }
+    }
+
+    /** -1: nothing hit; otherwise the page index of the bubble under (x, y) in design pixels. */
+    fun menuHit(x: Float, y: Float): Int {
+        val n = pages.size
+        for (k in 0 until n) {
+            val (bx, by) = bubblePos(k, n)
+            if (hypot(x - bx, y - by) <= BUBBLE_R + 15f) return k
+        }
+        return -1
+    }
+
+    private fun bubblePos(k: Int, n: Int): Pair<Float, Float> {
+        val ang = Math.toRadians(-90.0 + (k - (n - 1) / 2.0) * 40.0)
+        return (Layout.PLANET_X + cos(ang) * MENU_R).toFloat() to (Layout.PLANET_Y + sin(ang) * MENU_R).toFloat()
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    fun onVisible(v: Boolean) {
+        visible = v
+        playIfAllowed()
+        if (!v) {
+            bands.enable(false)
+            menuOpenedAt = -1L; menuClosingAt = -1L
+        } else {
+            agenda.invalidate()
+            cardDirty = true
+            requestRender()
+        }
+    }
+
+    private fun playIfAllowed() {
+        val p = player ?: return
+        if (!prepared) return
+        try {
+            if (visible && !saverActive) p.start() else p.pause()
+        } catch (_: IllegalStateException) { }
+    }
+
     fun release() {
+        Prefs.of(ctx).unregisterOnSharedPreferenceChangeListener(prefListener)
         bands.enable(false)
         try { player?.release() } catch (_: Exception) { }
         player = null
@@ -143,31 +214,38 @@ class NeonRenderer(
         surfaceTexture?.release(); surfaceTexture = null
     }
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        progOes = buildProgram(VS_OES, FS_OES)
-        prog2d = buildProgram(VS_2D, FS_2D)
-
-        val ids = IntArray(8)
-        GLES20.glGenTextures(8, ids, 0)
-        videoTex = ids[0]; cardTex = ids[1]; nextTex = ids[2]; barTex = ids[3]
-        dotTex = ids[4]; gradTex = ids[5]; lineTex = ids[6]; ringTex = ids[7]
-
+    override fun onSurfaceCreated(gl10: GL10?, config: EGLConfig?) {
+        gl.init()
+        val ids = GlKit.genTextures(11)
+        videoTex = ids[0]; uiCur = ids[1]; photoCur = ids[2]; uiNext = ids[3]; photoNext = ids[4]
+        emptyTex = ids[5]; barTex = ids[6]; dotTex = ids[7]; gradTex = ids[8]; ringTex = ids[9]
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTex)
-        setParams(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
-        upload(barTex, makeBarTexture())
-        upload(dotTex, makeDotTexture())
-        upload(gradTex, makeGradient())
-        upload(lineTex, makeLineTexture())
-        upload(ringTex, makeRingTexture())
+        GlKit.setParams(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        GlKit.uploadAndRecycle(emptyTex, GlKit.emptyBitmap())
+        GlKit.uploadAndRecycle(barTex, GlKit.barBitmap())
+        GlKit.uploadAndRecycle(dotTex, GlKit.dotBitmap())
+        GlKit.uploadAndRecycle(gradTex, GlKit.gradientBitmap())
+        GlKit.uploadAndRecycle(ringTex, GlKit.ringBitmap())
+        bubbleTex.clear()
+        val bt = GlKit.genTextures(Prefs.ALL.size)
+        Prefs.ALL.forEachIndexed { i, key ->
+            bubbleTex[key] = bt[i]
+            GlKit.uploadAndRecycle(bt[i], bubbleBitmap(key))
+        }
         cardDirty = true
         transStart = -1L
 
         // video player (recreated if the GL context was lost)
         try { player?.release() } catch (_: Exception) { }
+        prepared = false
         surface?.release()
         surfaceTexture?.release()
         val st = SurfaceTexture(videoTex)
-        st.setOnFrameAvailableListener { frameAvailable = true; requestRender() }
+        st.setOnFrameAvailableListener {
+            frameAvailable = true
+            val interval = 1000L / settings.fps.coerceAtLeast(1)
+            if (SystemClock.uptimeMillis() - lastRenderAt >= interval - 6) requestRender()
+        }
         surfaceTexture = st
         val sf = Surface(st)
         surface = sf
@@ -178,12 +256,17 @@ class NeonRenderer(
             setSurface(sf)
             isLooping = true
             setVolume(0f, 0f)
-            setOnPreparedListener { if (visible) it.start() }
+            setOnPreparedListener {
+                prepared = true
+                speedDirty = true
+                playIfAllowed()
+                requestRender()
+            }
             prepareAsync()
         }
     }
 
-    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
+    override fun onSurfaceChanged(gl10: GL10?, w: Int, h: Int) {
         width = w; height = h
         GLES20.glViewport(0, 0, w, h)
         cardDirty = true
@@ -191,7 +274,9 @@ class NeonRenderer(
 
     // ---------------------------------------------------------------- frame
 
-    override fun onDrawFrame(gl: GL10?) {
+    override fun onDrawFrame(gl10: GL10?) {
+        lastRenderAt = SystemClock.uptimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val st = surfaceTexture
         if (frameAvailable && st != null) {
             frameAvailable = false
@@ -200,119 +285,132 @@ class NeonRenderer(
                 st.getTransformMatrix(texMatrix)
             } catch (_: Exception) { }
         }
+        val set = settings
 
-        // data sources refresh themselves in the background
-        for (pg in pages) pg.tick()
-
-        // start a transition
-        if (switchRequested) {
-            switchRequested = false
-            if (transStart < 0 && pages.size > 1) {
-                transTo = (index + 1) % pages.size
-                val next = pages[transTo]
-                next.onShown()
-                uploadPanel(nextTex, next)          // painted now, revealed half-way
-                transStart = SystemClock.elapsedRealtime()
-                swapped = false
-            }
+        if (speedDirty && prepared) {
+            speedDirty = false
+            try {
+                val p = player
+                if (p != null) {
+                    p.playbackParams = p.playbackParams.setSpeed(set.speed.coerceIn(0.25f, 3f))
+                    playIfAllowed()
+                }
+            } catch (_: Exception) { }
         }
 
-        val p = if (transStart >= 0) ((SystemClock.elapsedRealtime() - transStart) / TRANS_MS.toFloat()).coerceIn(0f, 1f) else 1f
+        if (pagesDirty && !transitioning) {
+            pagesDirty = false
+            val keep = current.key
+            pages = loadPages()
+            index = pages.indexOfFirst { it.key == keep }.coerceAtLeast(0)
+            cardDirty = true
+        }
 
-        if (transStart >= 0 && p >= 0.5f && !swapped) {
-            val t = cardTex; cardTex = nextTex; nextTex = t
+        for (pg in pages) pg.tick()
+        val snap = music.snapshot()
+        checkBattery(now, set)
+        automation(now, set, snap.playing)
+        updateTheme(set, snap)
+
+        // start a transition (next page or a page picked in the menu)
+        val jump = jumpRequested
+        if ((switchRequested || jump >= 0) && !transitioning && pages.size > 1) {
+            val target = if (jump in pages.indices) jump else (index + 1) % pages.size
+            if (target != index) startTransition(target, now, set)
+        }
+        switchRequested = false
+        jumpRequested = -1
+
+        val p = if (transitioning) ((now - transStart) / transMs.toFloat()).coerceIn(0f, 1f) else 1f
+        if (transitioning && p >= 1f) {
+            var t = uiCur; uiCur = uiNext; uiNext = t
+            t = photoCur; photoCur = photoNext; photoNext = t
+            hasPhotoCur = hasPhotoNext
             index = transTo
             paintedKey = current.key
             paintedStamp = current.stamp()
-            swapped = true
+            transStart = -1L
             Prefs.of(ctx).edit().putString("page", current.key).apply()
         }
 
-        // repaint the panel bitmap only when something visible on it changed
-        if (transStart < 0 || swapped) {
+        // repaint the current panel only when something visible on it changed
+        if (!transitioning) {
             val panel = current
             val stamp = panel.stamp()
             if (cardDirty || panel.key != paintedKey || stamp != paintedStamp) {
-                uploadPanel(cardTex, panel)
+                hasPhotoCur = paintInto(panel, uiCur, photoCur)
                 paintedKey = panel.key; paintedStamp = stamp
                 cardDirty = false
             }
         }
 
-        val snap = music.snapshot()
-        val musicShown = current.key == Prefs.P_MUSIC
+        val musicShown = current.key == Prefs.P_MUSIC && !transitioning
         bands.enable(visible && snap.playing && musicShown)
         bands.tick()
 
+        // ---- draw
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-
-        // 1. video
         GLES20.glDisable(GLES20.GL_BLEND)
-        drawVideo()
-
-        // 2.. overlays (premultiplied alpha)
+        gl.drawVideo(videoTex, texMatrix, set.bright)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-        // transition: squash the old panel into a line, then open the new one
-        var lineAlpha = 0f
-        var lineW = 0f
-        var showCard = true
-        when {
-            transStart < 0 -> { squashY = 1f; bright = 1f }
-            p < 0.35f -> {
-                val q = p / 0.35f
-                squashY = 1f - 0.985f * q * q
-                bright = 1f + 1.6f * q
-                lineAlpha = q; lineW = Layout.CARD_W
-            }
-            p < 0.5f -> {
-                val q = (p - 0.35f) / 0.15f
-                showCard = false
-                lineAlpha = 1f; lineW = Layout.CARD_W * (1f - 0.45f * sin(q * Math.PI.toFloat()))
-            }
-            else -> {
-                val q = (p - 0.5f) / 0.5f
-                val e = 1f - (1f - q) * (1f - q) * (1f - q)
-                squashY = 0.015f + 0.985f * e
-                bright = 2.6f - 1.6f * e
-                lineAlpha = 1f - q; lineW = Layout.CARD_W
-            }
-        }
-
-        if (showCard) {
-            val m = Layout.CARD_MARGIN
-            drawTex(cardTex, Layout.CARD_X - m, Layout.CARD_Y - m,
-                Layout.CARD_X + Layout.CARD_W + m, Layout.CARD_Y + Layout.CARD_H + m, WHITE, true)
+        val m = Layout.CARD_MARGIN
+        val x0 = Layout.CARD_X - m; val y0 = Layout.CARD_Y - m
+        val x1 = Layout.CARD_X + Layout.CARD_W + m; val y1 = Layout.CARD_Y + Layout.CARD_H + m
+        if (!transitioning) {
+            if (hasPhotoCur) tex(photoCur, x0, y0, x1, y1, GlKit.WHITE, false)
+            tex(uiCur, x0, y0, x1, y1, GlKit.WHITE, true)
             if (musicShown) drawMusicDynamic(snap)
-        }
-        if (lineAlpha > 0f) {
-            val cy = Layout.CARD_Y + Layout.CARD_H / 2f
-            val a = floatArrayOf(lineAlpha, lineAlpha, lineAlpha, lineAlpha)
-            drawTex(lineTex, Layout.DW / 2 - lineW / 2 - 40f, cy - 40f, Layout.DW / 2 + lineW / 2 + 40f, cy + 40f, a, false)
-        }
+        } else {
+            val tsec = (now % 100_000L) / 1000f
+            val w = Layout.CARD_W + 2 * m; val h = Layout.CARD_H + 2 * m
+            if (hasPhotoCur || hasPhotoNext) {
+                gl.drawTrans(if (hasPhotoCur) photoCur else emptyTex, if (hasPhotoNext) photoNext else emptyTex,
+                    ndcX(x0), ndcY(y0), ndcX(x1), ndcY(y1), transStyle, p, tsec, w, h, m, false)
+            }
+            gl.drawTrans(uiCur, uiNext, ndcX(x0), ndcY(y0), ndcX(x1), ndcY(y1), transStyle, p, tsec, w, h, m, true)
 
-        // planet pulse + a spark running up the cable
-        if (transStart >= 0) {
+            // planet pulse + a spark running up the cable
             if (p < 0.6f) {
                 val q = p / 0.6f
                 val r = Layout.PLANET_R + 40f + 220f * q
                 val a = (1f - q) * 0.9f
-                drawTex(ringTex, Layout.PLANET_X - r, Layout.PLANET_Y - r, Layout.PLANET_X + r, Layout.PLANET_Y + r,
-                    floatArrayOf(a * 0.5f, a, a, a), false)
+                tex(ringTex, Layout.PLANET_X - r, Layout.PLANET_Y - r, Layout.PLANET_X + r, Layout.PLANET_Y + r,
+                    floatArrayOf(a, a, a, a), true)
             }
             if (p < 0.35f) {
                 val q = p / 0.35f
                 val y = Layout.CABLE_BOTTOM - (Layout.CABLE_BOTTOM - Layout.CABLE_TOP) * q
-                drawTex(dotTex, Layout.PLANET_X - 30f, y - 30f, Layout.PLANET_X + 30f, y + 30f, WHITE, false)
+                tex(dotTex, Layout.PLANET_X - 30f, y - 30f, Layout.PLANET_X + 30f, y + 30f, GlKit.WHITE, false)
             }
-            if (p >= 1f) {
-                transStart = -1L
-                squashY = 1f; bright = 1f
-            }
-            requestRender()     // keep animating at display rate
         }
+
+        val menuAnimating = drawMenu(now)
+
+        if (transitioning || menuAnimating || (visible && set.fps >= 60)) requestRender()
+    }
+
+    private fun startTransition(target: Int, now: Long, set: Settings) {
+        transTo = target
+        val next = pages[target]
+        next.onShown()
+        hasPhotoNext = paintInto(next, uiNext, photoNext)
+        transStyle = Styles.index(set.style)
+        transMs = set.transMs.coerceIn(200, 3000)
+        transStart = now
+        lastSwitchAt = now
+    }
+
+    /** Paints a panel's layers into the given textures; returns whether it has a photo layer. */
+    private fun paintInto(panel: Panel, ui: Int, photo: Int): Boolean {
+        val scale = width / Layout.DW
+        val i = pages.indexOf(panel)
+        GlKit.paintPanel(panel, i, pages.size, scale, false)?.let { GlKit.uploadAndRecycle(ui, it) }
+        val ph = GlKit.paintPanel(panel, i, pages.size, scale, true) ?: return false
+        GlKit.uploadAndRecycle(photo, ph)
+        return true
     }
 
     private fun drawMusicDynamic(snap: MusicTracker.Snapshot) {
@@ -321,10 +419,10 @@ class NeonRenderer(
         val p = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
         val tx = Layout.sx(Layout.TRACK_X)
         val ty = Layout.sy(Layout.TRACK_Y)
-        if (p > 0.002f) drawTex(gradTex, tx, ty, tx + Layout.TRACK_L * p, ty + Layout.TRACK_H, WHITE, true)
+        if (p > 0.002f) tex(gradTex, tx, ty, tx + Layout.TRACK_L * p, ty + Layout.TRACK_H, GlKit.WHITE, true)
         val kx = tx + Layout.TRACK_L * p
         val ky = ty + Layout.TRACK_H / 2f
-        drawTex(dotTex, kx - 32f, ky - 32f, kx + 32f, ky + 32f, WHITE, true)
+        tex(dotTex, kx - 32f, ky - 32f, kx + 32f, ky + 32f, GlKit.WHITE, true)
 
         val t = SystemClock.elapsedRealtime() / 1000f
         for (k in 0 until AudioBands.BANDS) {
@@ -334,202 +432,150 @@ class NeonRenderer(
                 else -> 0.45f + 0.35f * sin(t * 2.2f + k * 0.8f)   // no mic permission: gentle wave
             }
             val h = Layout.BAR_MIN + (Layout.BAR_MAX - Layout.BAR_MIN) * level
-            val x0 = Layout.sx(Layout.BARS_X + k * Layout.BARS_STEP)
-            val y1 = Layout.sy(Layout.BARS_BOTTOM)
-            val y0 = y1 - h
-            val mx = 21f
+            val bx = Layout.sx(Layout.BARS_X + k * Layout.BARS_STEP)
+            val by1 = Layout.sy(Layout.BARS_BOTTOM)
+            val by0 = by1 - h
             val my = 21f * (h / 158f).coerceAtLeast(0.35f)
-            drawTex(barTex, x0 - mx, y0 - my, x0 + Layout.BAR_W + mx, y1 + my, if (k % 2 == 0) CYAN else PINK, true)
+            tex(barTex, bx - 21f, by0 - my, bx + Layout.BAR_W + 21f, by1 + my, if (k % 2 == 0) CYAN else PINK, true)
         }
     }
 
-    // ---------------------------------------------------------------- panel painting
-
-    private fun uploadPanel(tex: Int, panel: Panel) {
-        val scale = width / Layout.DW
-        val bw = max(2, ((Layout.CARD_W + 2 * Layout.CARD_MARGIN) * scale).toInt())
-        val bh = max(2, ((Layout.CARD_H + 2 * Layout.CARD_MARGIN) * scale).toInt())
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.scale(scale, scale)
-        c.translate(Layout.CARD_MARGIN, Layout.CARD_MARGIN)
-        try {
-            panel.draw(c)
-        } catch (_: Exception) { }
-        Neon.dots(c, pages.indexOf(panel), pages.size)
-        upload(tex, bmp)
-        bmp.recycle()
+    /** Radial menu around the planet; returns true while it is animating. */
+    private fun drawMenu(now: Long): Boolean {
+        val opened = menuOpenedAt
+        if (opened < 0) return false
+        val closing = menuClosingAt
+        if (closing < 0 && now - opened > 6000) { menuClosingAt = now; return true }   // auto-close
+        val n = pages.size
+        var animating = false
+        val fade = if (closing >= 0) (1f - (now - closing) / 160f) else 1f
+        if (fade <= 0f) { menuOpenedAt = -1L; menuClosingAt = -1L; return false }
+        if (closing >= 0) animating = true
+        for (k in 0 until n) {
+            val tk = ((now - opened - k * 45L) / 240f).coerceIn(0f, 1f)
+            if (tk < 1f) animating = true
+            if (tk <= 0f) continue
+            val back = 1f + 2.2f * (tk - 1f) * (tk - 1f) * (tk - 1f) + 1.2f * (tk - 1f) * (tk - 1f)  // ease-out-back
+            val s = back * (if (k == index) 1.12f else 1f)
+            val (bx, by) = bubblePos(k, n)
+            val r = 110f * s
+            val a = fade * tk.coerceAtMost(1f) * (if (k == index) 1f else 0.85f)
+            val texId = bubbleTex[pages[k].key] ?: continue
+            tex(texId, bx - r, by - r, bx + r, by + r, floatArrayOf(a, a, a, a), true)
+        }
+        return animating
     }
 
-    // ---------------------------------------------------------------- drawing helpers
+    private fun bubbleBitmap(key: String): Bitmap {
+        val b = Bitmap.createBitmap(220, 220, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val color = when (key) {
+            Prefs.P_MUSIC -> Neon.PINK
+            Prefs.P_WEATHER -> Neon.AMBER
+            Prefs.P_AGENDA -> Neon.CYAN
+            Prefs.P_SYSTEM -> Neon.GREEN
+            else -> Neon.LILAC
+        }
+        c.drawCircle(110f, 110f, 78f, Neon.fill(0xF00E0A1E.toInt()))
+        c.drawCircle(110f, 110f, 78f, Neon.stroke(color, 6f, 16f))
+        val st = Neon.stroke(color, 6f, 10f)
+        when (key) {
+            Prefs.P_MUSIC -> {
+                c.drawCircle(90f, 132f, 14f, st); c.drawCircle(132f, 124f, 14f, st)
+                c.drawPath(Path().apply { moveTo(104f, 132f); lineTo(104f, 78f); lineTo(146f, 70f); lineTo(146f, 124f) }, st)
+            }
+            Prefs.P_WEATHER -> Icons.draw(c, 2, true, 110f, 112f, 44f, 6f)
+            Prefs.P_AGENDA -> {
+                c.drawRoundRect(RectF(76f, 80f, 144f, 144f), 10f, 10f, st)
+                c.drawLine(76f, 100f, 144f, 100f, st)
+                for (yy in listOf(116f, 132f)) for (xx in listOf(92f, 110f, 128f)) c.drawCircle(xx, yy, 3f, Neon.fill(color))
+            }
+            Prefs.P_SYSTEM -> {
+                c.drawArc(RectF(74f, 74f, 146f, 146f), 135f, 270f, false, Neon.stroke(Neon.TRACK, 7f, 0f))
+                c.drawArc(RectF(74f, 74f, 146f, 146f), 135f, 190f, false, st)
+                c.drawLine(110f, 110f, 128f, 92f, st)
+            }
+            else -> Icons.moon(c, 108f, 110f, 34f, 6f)
+        }
+        return b
+    }
+
+    // ---------------------------------------------------------------- automation / theme
+
+    private fun automation(now: Long, set: Settings, playing: Boolean) {
+        val was = wasPlaying
+        wasPlaying = playing
+        if (set.musicOnPlay && was == false && playing && visible && current.key != Prefs.P_MUSIC) {
+            val mi = pages.indexOfFirst { it.key == Prefs.P_MUSIC }
+            if (mi >= 0) jumpRequested = mi
+        }
+        if (set.autoRotate && visible && !transitioning && !menuOpen && pages.size > 1 &&
+            now - lastSwitchAt > set.autoMin * 60_000L
+        ) switchRequested = true
+    }
+
+    private fun checkBattery(now: Long, set: Settings) {
+        if (now - lastBatteryCheck < 30_000L && lastBatteryCheck != 0L) return
+        lastBatteryCheck = now
+        val bat = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = bat?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1) } ?: 100
+        val status = bat?.getIntExtra(BatteryManager.EXTRA_STATUS, 0) ?: 0
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val active = set.saver && level < 20 && !charging
+        if (active != saverActive) {
+            saverActive = active
+            playIfAllowed()
+        }
+    }
+
+    private fun updateTheme(set: Settings, snap: MusicTracker.Snapshot) {
+        val theme = set.theme
+        if (theme.identity) {
+            gl.setTheme(false, curA, curB)
+            curA = theme.colA; curB = theme.colB
+            return
+        }
+        var ta = theme.colA
+        var tb = theme.colB
+        if (theme.fromCover) {
+            if (music.version != coverVersion) {
+                coverVersion = music.version
+                val (a, b) = Theme.coverColors(snap.art)
+                coverA = a; coverB = b
+            }
+            ta = coverA; tb = coverB
+        }
+        curA = approach(curA, ta)
+        curB = approach(curB, tb)
+        if (curA != ta || curB != tb) requestRender()
+        gl.setTheme(true, curA, curB)
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** One smoothing step towards a target colour that always ends exactly on it. */
+    private fun approach(c: Int, t: Int): Int {
+        fun ch(v: Int, sh: Int) = (v shr sh) and 0xFF
+        fun step(sh: Int): Int {
+            val a = ch(c, sh); val d = ch(t, sh) - a
+            if (Math.abs(d) <= 3) return a + d
+            return a + (d * 0.12f).toInt().let { if (it == 0) Integer.signum(d) else it }
+        }
+        return (0xFF shl 24) or (step(16) shl 16) or (step(8) shl 8) or step(0)
+    }
 
     private fun ndcX(x: Float) = x / Layout.DW * 2f - 1f
     private fun ndcY(y: Float) = 1f - y / Layout.DH * 2f
 
-    private fun drawVideo() {
-        GLES20.glUseProgram(progOes)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTex)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(progOes, "uTex"), 1, false, texMatrix, 0)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(progOes, "sTex"), 0)
-        quad.clear()
-        quad.put(floatArrayOf(-1f, -1f, 0f, 0f, 1f, -1f, 1f, 0f, -1f, 1f, 0f, 1f, 1f, 1f, 1f, 1f))
-        bindQuad(progOes)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-    }
-
-    /**
-     * Draws a texture into a rectangle given in design pixels; bitmap row 0 is the top.
-     * squashable: follows the transition (vertical squash around the monitor centre + brightening).
-     */
-    private fun drawTex(tex: Int, x0: Float, y0: Float, x1: Float, y1: Float, tint: FloatArray, squashable: Boolean) {
-        var top = y0
-        var bot = y1
-        var tt = tint
-        if (squashable && (squashY != 1f || bright != 1f)) {
-            val cy = Layout.CARD_Y + Layout.CARD_H / 2f
-            top = cy + (y0 - cy) * squashY
-            bot = cy + (y1 - cy) * squashY
-            tt = floatArrayOf(tint[0] * bright, tint[1] * bright, tint[2] * bright, tint[3])
-        }
-        GLES20.glUseProgram(prog2d)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(prog2d, "sTex"), 0)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(prog2d, "uTint"), 1, tt, 0)
-        val l = ndcX(x0); val r = ndcX(x1); val t = ndcY(top); val b = ndcY(bot)
-        quad.clear()
-        quad.put(floatArrayOf(l, b, 0f, 1f, r, b, 1f, 1f, l, t, 0f, 0f, r, t, 1f, 0f))
-        bindQuad(prog2d)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-    }
-
-    private fun bindQuad(prog: Int) {
-        val aPos = GLES20.glGetAttribLocation(prog, "aPos")
-        val aUv = GLES20.glGetAttribLocation(prog, "aUv")
-        quad.position(0)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad)
-        GLES20.glEnableVertexAttribArray(aPos)
-        quad.position(2)
-        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, quad)
-        GLES20.glEnableVertexAttribArray(aUv)
-        quad.position(0)
-    }
-
-    private fun setParams(target: Int) {
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-    }
-
-    private fun upload(tex: Int, bmp: Bitmap) {
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
-        setParams(GLES20.GL_TEXTURE_2D)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-    }
-
-    // ---------------------------------------------------------------- generated textures
-
-    private fun makeBarTexture(): Bitmap {
-        val b = Bitmap.createBitmap(60, 200, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; setShadowLayer(12f, 0f, 0f, 0xBBFFFFFF.toInt()) }
-        Canvas(b).drawRoundRect(RectF(21f, 21f, 39f, 179f), 9f, 9f, p)
-        return b
-    }
-
-    private fun makeDotTexture(): Bitmap {
-        val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; setShadowLayer(14f, 0f, 0f, 0xCCFFFFFF.toInt()) }
-        Canvas(b).drawCircle(32f, 32f, 13f, p)
-        return b
-    }
-
-    private fun makeGradient(): Bitmap {
-        val b = Bitmap.createBitmap(256, 8, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, 256f, 0f, 0xFF7DF9FF.toInt(), 0xFFFF4FD8.toInt(), Shader.TileMode.CLAMP)
-        }
-        Canvas(b).drawRoundRect(RectF(0f, 0f, 256f, 8f), 4f, 4f, p)
-        return b
-    }
-
-    /** Bright horizontal capsule with a soft glow (the "CRT line"), 40 px margin each side. */
-    private fun makeLineTexture(): Bitmap {
-        val b = Bitmap.createBitmap(600, 80, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE6F5FF.toInt(); setShadowLayer(22f, 0f, 0f, 0xEE9BE6FF.toInt()) }
-        Canvas(b).drawRoundRect(RectF(40f, 34f, 560f, 46f), 6f, 6f, p)
-        return b
-    }
-
-    private fun makeRingTexture(): Bitmap {
-        val b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.WHITE
-            setShadowLayer(12f, 0f, 0f, 0xDDFFFFFF.toInt())
-        }
-        Canvas(b).drawCircle(128f, 128f, 108f, p)
-        return b
-    }
-
-    // ---------------------------------------------------------------- shaders
-
-    private fun buildProgram(vs: String, fs: String): Int {
-        fun compile(type: Int, src: String): Int {
-            val s = GLES20.glCreateShader(type)
-            GLES20.glShaderSource(s, src)
-            GLES20.glCompileShader(s)
-            return s
-        }
-        val p = GLES20.glCreateProgram()
-        GLES20.glAttachShader(p, compile(GLES20.GL_VERTEX_SHADER, vs))
-        GLES20.glAttachShader(p, compile(GLES20.GL_FRAGMENT_SHADER, fs))
-        GLES20.glLinkProgram(p)
-        return p
-    }
+    private fun tex(t: Int, x0: Float, y0: Float, x1: Float, y1: Float, tint: FloatArray, themed: Boolean) =
+        gl.drawTex(t, ndcX(x0), ndcY(y0), ndcX(x1), ndcY(y1), tint, themed)
 
     companion object {
-        private const val TRANS_MS = 700L
-        private val WHITE = floatArrayOf(1f, 1f, 1f, 1f)
+        private const val MENU_R = 430.0
+        private const val BUBBLE_R = 80f
         private val CYAN = floatArrayOf(125 / 255f, 249 / 255f, 1f, 1f)
         private val PINK = floatArrayOf(1f, 79 / 255f, 216 / 255f, 1f)
 
-        private val VS_OES = """
-            attribute vec4 aPos;
-            attribute vec2 aUv;
-            uniform mat4 uTex;
-            varying vec2 vUv;
-            void main() {
-                gl_Position = aPos;
-                vUv = (uTex * vec4(aUv, 0.0, 1.0)).xy;
-            }
-        """.trimIndent()
-        private val FS_OES = """
-            #extension GL_OES_EGL_image_external : require
-            precision mediump float;
-            varying vec2 vUv;
-            uniform samplerExternalOES sTex;
-            void main() {
-                gl_FragColor = texture2D(sTex, vUv);
-            }
-        """.trimIndent()
-        private val VS_2D = """
-            attribute vec4 aPos;
-            attribute vec2 aUv;
-            varying vec2 vUv;
-            void main() {
-                gl_Position = aPos;
-                vUv = aUv;
-            }
-        """.trimIndent()
-        private val FS_2D = """
-            precision mediump float;
-            varying vec2 vUv;
-            uniform sampler2D sTex;
-            uniform vec4 uTint;
-            void main() {
-                gl_FragColor = texture2D(sTex, vUv) * uTint;
-            }
-        """.trimIndent()
+        @Suppress("unused") private val unusedColor = Color.WHITE
     }
 }

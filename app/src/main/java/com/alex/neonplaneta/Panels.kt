@@ -49,6 +49,10 @@ abstract class Panel(val key: String) {
     open fun tick() {}
     open fun onShown() {}
 
+    /** Panels with photos (album art) paint them in a separate layer that colour themes leave untouched. */
+    open val hasPhoto: Boolean get() = false
+    open fun drawPhoto(c: Canvas) {}
+
     protected fun minuteStamp() = System.currentTimeMillis() / 60_000L
 }
 
@@ -70,8 +74,20 @@ class MusicPanel(ctx: Context, private val music: MusicTracker) : Panel(Prefs.P_
         val s = music.snapshot()
         return music.version * 1_000_000L + (music.positionMs() / 1000) * 2 + if (s.playing) 1 else 0
     }
-    override fun draw(c: Canvas) = painter.draw(c, music.snapshot(), music.positionMs())
+    override val hasPhoto: Boolean get() = music.snapshot().art != null
+    override fun draw(c: Canvas) = painter.draw(c, music.snapshot(), music.positionMs(), CardPainter.UI)
+    override fun drawPhoto(c: Canvas) = painter.draw(c, music.snapshot(), music.positionMs(), CardPainter.PHOTO)
 }
+
+/** Every available panel, keyed by its Prefs key. */
+fun createPanels(ctx: Context, music: MusicTracker, weather: WeatherSource, agenda: AgendaSource): Map<String, Panel> =
+    linkedMapOf(
+        Prefs.P_MUSIC to MusicPanel(ctx, music),
+        Prefs.P_WEATHER to WeatherPanel(ctx, weather),
+        Prefs.P_AGENDA to AgendaPanel(ctx, agenda),
+        Prefs.P_SYSTEM to SystemPanel(ctx),
+        Prefs.P_SKY to SkyPanel(ctx),
+    )
 
 // ===================================================================== 1. Reloj y tiempo
 

@@ -9,6 +9,9 @@ import android.provider.CalendarContract
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import kotlin.math.hypot
@@ -71,16 +74,40 @@ class NeonWallpaperService : WallpaperService() {
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
+        private val main = Handler(Looper.getMainLooper())
+        private var lastPlanetTap = 0L
+        private val pendingSingle = Runnable { planetAction(renderer.settings.tap) }
+
         /** Taps on empty home-screen space are forwarded by the launcher. */
         private fun handleTap(px: Float, py: Float) {
             val x = px / surfaceW * Layout.DW
             val y = py / surfaceH * Layout.DH
 
-            // the planet switches the monitor to the next widget
-            if (hypot(x - Layout.PLANET_X, y - Layout.PLANET_Y) <= Layout.PLANET_R + 40f) {
-                renderer.requestSwitch()
+            // radial menu open: pick a widget, or close it
+            if (renderer.menuOpen) {
+                val k = renderer.menuHit(x, y)
+                if (k >= 0) renderer.jumpTo(k) else renderer.closeMenu()
                 return
             }
+
+            // the planet: single tap / double tap actions from the settings
+            if (hypot(x - Layout.PLANET_X, y - Layout.PLANET_Y) <= Layout.PLANET_R + 40f) {
+                val set = renderer.settings
+                val now = SystemClock.uptimeMillis()
+                if (set.doubleTap == "none") {
+                    planetAction(set.tap)
+                } else if (now - lastPlanetTap < DOUBLE_TAP_MS) {
+                    main.removeCallbacks(pendingSingle)
+                    lastPlanetTap = 0L
+                    planetAction(set.doubleTap)
+                } else {
+                    lastPlanetTap = now
+                    main.removeCallbacks(pendingSingle)
+                    main.postDelayed(pendingSingle, DOUBLE_TAP_MS)
+                }
+                return
+            }
+
             val inCard = x in Layout.CARD_X..(Layout.CARD_X + Layout.CARD_W) &&
                 y in Layout.CARD_Y..(Layout.CARD_Y + Layout.CARD_H)
             if (renderer.isAgendaPage && inCard) {
@@ -97,6 +124,13 @@ class NeonWallpaperService : WallpaperService() {
                 near(Layout.sx(Layout.PREV_X), 95f) -> music.previous()
                 near(Layout.sx(Layout.NEXT_X), 95f) -> music.next()
                 x in coverL..(coverL + Layout.COVER_S) && y in coverT..(coverT + Layout.COVER_S) -> music.openApp()
+            }
+        }
+
+        private fun planetAction(action: String) {
+            when (action) {
+                "next" -> renderer.requestSwitch()
+                "menu" -> renderer.toggleMenu()
             }
         }
 
@@ -119,11 +153,16 @@ class NeonWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            main.removeCallbacks(pendingSingle)
             renderer.release()
             glView?.destroy()
             glView = null
             music.release()
             super.onDestroy()
         }
+    }
+
+    companion object {
+        private const val DOUBLE_TAP_MS = 320L
     }
 }
