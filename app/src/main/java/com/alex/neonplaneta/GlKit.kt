@@ -221,7 +221,6 @@ class GlKit {
         private const val VS = """
 attribute vec4 aPos;
 attribute vec2 aUv;
-uniform mat4 uTex;
 varying vec2 vUv;
 void main() {
     gl_Position = aPos;
