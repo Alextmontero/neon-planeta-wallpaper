@@ -241,7 +241,7 @@ class SetupActivity : Activity() {
         col.addView(slider("Brillo del fondo", 14, ((s.bright * 100 - 30) / 5).toInt(), { "${30 + it * 5} %" }) {
             prefs.edit().putFloat("bright", (30 + it * 5) / 100f).apply(); refreshPreview()
         })
-        val fpsIdx = Settings.FPS_STEPS.indexOf(s.fps).let { if (it < 0) 2 else it }
+        val fpsIdx = Settings.FPS_STEPS.indexOf(s.fps).let { if (it < 0) 1 else it }
         col.addView(slider("Fotogramas", Settings.FPS_STEPS.size - 1, fpsIdx, { "${Settings.FPS_STEPS[it]} fps" }) {
             prefs.edit().putInt("fps", Settings.FPS_STEPS[it]).apply()
         })

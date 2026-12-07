@@ -111,9 +111,20 @@ class AgendaSource(private val ctx: Context) {
     @Volatile private var busy = false
     private var lastQuery = 0L
 
-    fun hasPermission() = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+    private var permChecked = 0L
+    @Volatile private var perm = false
 
-    fun invalidate() { lastQuery = 0L }
+    /** Cached: the real check is an IPC call, far too slow to run every frame. */
+    fun hasPermission(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - permChecked > 10_000L || permChecked == 0L) {
+            permChecked = now
+            perm = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        }
+        return perm
+    }
+
+    fun invalidate() { lastQuery = 0L; permChecked = 0L }
 
     fun tick() {
         if (!hasPermission() || busy) return

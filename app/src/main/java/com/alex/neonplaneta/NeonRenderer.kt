@@ -42,7 +42,8 @@ class NeonRenderer(
     @Volatile private var frameAvailable = false
     @Volatile private var switchRequested = false
     @Volatile private var jumpRequested = -1
-    @Volatile private var lastRenderAt = 0L
+    @Volatile private var lastFrameRequest = 0L
+    private var appliedSpeed = 1f
 
     private val gl = GlKit()
     private var width = 1
@@ -73,11 +74,11 @@ class NeonRenderer(
     // ---- settings (live: the setup screen writes, we listen)
     @Volatile var settings: Settings = Settings.load(ctx)
         private set
-    @Volatile private var speedDirty = true
+    @Volatile private var speedDirty = false
     @Volatile private var pagesDirty = false
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         settings = Settings.load(ctx)
-        speedDirty = true
+        if (key == "speed") speedDirty = true
         if (key == "order" || key?.startsWith("on_") == true) pagesDirty = true
     }
 
@@ -243,8 +244,14 @@ class NeonRenderer(
         val st = SurfaceTexture(videoTex)
         st.setOnFrameAvailableListener {
             frameAvailable = true
-            val interval = 1000L / settings.fps.coerceAtLeast(1)
-            if (SystemClock.uptimeMillis() - lastRenderAt >= interval - 6) requestRender()
+            // every video frame is drawn at 30/60 fps; at 15 fps every other one
+            // (updateTexImage always latches the newest frame, so skipping never stalls the video)
+            val fps = settings.fps
+            val now = SystemClock.uptimeMillis()
+            if (fps >= 30 || now - lastFrameRequest >= 1000L / fps * 3 / 4) {
+                lastFrameRequest = now
+                requestRender()
+            }
         }
         surfaceTexture = st
         val sf = Surface(st)
@@ -258,7 +265,8 @@ class NeonRenderer(
             setVolume(0f, 0f)
             setOnPreparedListener {
                 prepared = true
-                speedDirty = true
+                appliedSpeed = 1f
+                speedDirty = settings.speed != 1f
                 playIfAllowed()
                 requestRender()
             }
@@ -275,7 +283,6 @@ class NeonRenderer(
     // ---------------------------------------------------------------- frame
 
     override fun onDrawFrame(gl10: GL10?) {
-        lastRenderAt = SystemClock.uptimeMillis()
         val now = SystemClock.elapsedRealtime()
         val st = surfaceTexture
         if (frameAvailable && st != null) {
@@ -289,13 +296,17 @@ class NeonRenderer(
 
         if (speedDirty && prepared) {
             speedDirty = false
-            try {
-                val p = player
-                if (p != null) {
-                    p.playbackParams = p.playbackParams.setSpeed(set.speed.coerceIn(0.25f, 3f))
-                    playIfAllowed()
-                }
-            } catch (_: Exception) { }
+            val want = set.speed.coerceIn(0.25f, 3f)
+            if (want != appliedSpeed) {
+                try {
+                    val p = player
+                    if (p != null) {
+                        p.playbackParams = p.playbackParams.setSpeed(want)
+                        appliedSpeed = want
+                        playIfAllowed()
+                    }
+                } catch (_: Exception) { }
+            }
         }
 
         if (pagesDirty && !transitioning) {

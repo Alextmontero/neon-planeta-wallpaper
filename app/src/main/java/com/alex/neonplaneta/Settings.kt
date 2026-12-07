@@ -72,7 +72,7 @@ data class Settings(
     val saver: Boolean,
 ) {
     companion object {
-        val FPS_STEPS = listOf(15, 20, 30, 60)
+        val FPS_STEPS = listOf(15, 30, 60)
 
         fun load(ctx: Context): Settings {
             val p = Prefs.of(ctx)
@@ -82,7 +82,7 @@ data class Settings(
                 transMs = p.getInt("trans_ms", 700),
                 speed = p.getFloat("speed", 1f),
                 bright = p.getFloat("bright", 1f),
-                fps = p.getInt("fps", 30),
+                fps = p.getInt("fps", 30).let { if (it in FPS_STEPS) it else 30 },
                 tap = p.getString("g_tap", "next") ?: "next",
                 doubleTap = p.getString("g_double", "menu") ?: "menu",
                 autoRotate = p.getBoolean("auto_rotate", false),
