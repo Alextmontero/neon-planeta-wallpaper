@@ -110,45 +110,13 @@ class NeonWallpaperService : WallpaperService() {
 
             val inCard = x in Layout.CARD_X..(Layout.CARD_X + Layout.CARD_W) &&
                 y in Layout.CARD_Y..(Layout.CARD_Y + Layout.CARD_H)
-            if (renderer.isAgendaPage && inCard) {
-                openCalendar()
-                return
-            }
-            if (!renderer.isMusicPage) return
-            val cy = Layout.sy(Layout.CTRL_Y)
-            fun near(cx: Float, r: Float) = hypot(x - cx, y - cy) <= r
-            val coverL = Layout.sx(Layout.COVER_X)
-            val coverT = Layout.sy(Layout.COVER_Y)
-            when {
-                near(Layout.sx(Layout.PLAY_X), 100f) -> music.playPause()
-                near(Layout.sx(Layout.PREV_X), 95f) -> music.previous()
-                near(Layout.sx(Layout.NEXT_X), 95f) -> music.next()
-                x in coverL..(coverL + Layout.COVER_S) && y in coverT..(coverT + Layout.COVER_S) -> music.openApp()
-            }
+            if (inCard) renderer.tapCard(x - Layout.CARD_X, y - Layout.CARD_Y)
         }
 
         private fun planetAction(action: String) {
             when (action) {
                 "next" -> renderer.requestSwitch()
                 "menu" -> renderer.toggleMenu()
-            }
-        }
-
-        private fun openCalendar() {
-            val ctx = this@NeonWallpaperService
-            val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
-                .appendPath(System.currentTimeMillis().toString()).build()
-            val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                val pi = PendingIntent.getActivity(ctx, 7, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                val opts = if (Build.VERSION.SDK_INT >= 34) {
-                    ActivityOptions.makeBasic()
-                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                        .toBundle()
-                } else null
-                pi.send(ctx, 0, null, null, null, null, opts)
-            } catch (_: Exception) {
-                try { startActivity(intent) } catch (_: Exception) { }
             }
         }
 

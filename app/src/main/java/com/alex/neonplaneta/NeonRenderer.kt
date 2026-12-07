@@ -137,6 +137,14 @@ class NeonRenderer(
     val isAgendaPage: Boolean get() = current.key == Prefs.P_AGENDA && !transitioning && !menuOpen
     val menuOpen: Boolean get() = menuOpenedAt >= 0 && menuClosingAt < 0
 
+    /** Forwards a tap inside the monitor to the current widget (card-local coordinates). */
+    fun tapCard(x: Float, y: Float): Boolean {
+        if (transitioning || menuOpen) return false
+        val handled = try { current.onTap(ctx, x, y) } catch (_: Exception) { false }
+        if (handled) { cardDirty = true; requestRender() }
+        return handled
+    }
+
     // ---------------------------------------------------------------- commands (main thread)
 
     fun requestSwitch() {
@@ -179,7 +187,8 @@ class NeonRenderer(
     }
 
     private fun bubblePos(k: Int, n: Int): Pair<Float, Float> {
-        val ang = Math.toRadians(-90.0 + (k - (n - 1) / 2.0) * 40.0)
+        val step = if (n > 1) minOf(40.0, 200.0 / (n - 1)) else 0.0
+        val ang = Math.toRadians(-90.0 + (k - (n - 1) / 2.0) * step)
         return (Layout.PLANET_X + cos(ang) * MENU_R).toFloat() to (Layout.PLANET_Y + sin(ang) * MENU_R).toFloat()
     }
 
@@ -485,6 +494,8 @@ class NeonRenderer(
             Prefs.P_WEATHER -> Neon.AMBER
             Prefs.P_AGENDA -> Neon.CYAN
             Prefs.P_SYSTEM -> Neon.GREEN
+            Prefs.P_SCREEN -> Neon.VIOLET
+            Prefs.P_REMIND -> Neon.WHITE
             else -> Neon.LILAC
         }
         c.drawCircle(110f, 110f, 78f, Neon.fill(0xF00E0A1E.toInt()))
@@ -505,6 +516,17 @@ class NeonRenderer(
                 c.drawArc(RectF(74f, 74f, 146f, 146f), 135f, 270f, false, Neon.stroke(Neon.TRACK, 7f, 0f))
                 c.drawArc(RectF(74f, 74f, 146f, 146f), 135f, 190f, false, st)
                 c.drawLine(110f, 110f, 128f, 92f, st)
+            }
+            Prefs.P_SCREEN -> {
+                c.drawRoundRect(RectF(86f, 70f, 134f, 150f), 10f, 10f, st)
+                c.drawLine(102f, 138f, 118f, 138f, st)
+            }
+            Prefs.P_REMIND -> {
+                c.drawRoundRect(RectF(78f, 80f, 108f, 110f), 6f, 6f, st)
+                c.drawLine(84f, 95f, 92f, 103f, st); c.drawLine(92f, 103f, 104f, 86f, st)
+                c.drawLine(120f, 95f, 146f, 95f, st)
+                c.drawRoundRect(RectF(78f, 120f, 108f, 150f), 6f, 6f, st)
+                c.drawLine(120f, 135f, 146f, 135f, st)
             }
             else -> Icons.moon(c, 108f, 110f, 34f, 6f)
         }

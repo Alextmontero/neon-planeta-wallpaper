@@ -1,6 +1,10 @@
 package com.alex.neonplaneta
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -208,10 +212,13 @@ object Prefs {
     const val P_AGENDA = "agenda"
     const val P_SYSTEM = "system"
     const val P_SKY = "sky"
-    val ALL = listOf(P_MUSIC, P_WEATHER, P_AGENDA, P_SYSTEM, P_SKY)
+    const val P_SCREEN = "screen"
+    const val P_REMIND = "remind"
+    val ALL = listOf(P_MUSIC, P_WEATHER, P_AGENDA, P_SYSTEM, P_SKY, P_SCREEN, P_REMIND)
     val NAMES = mapOf(
         P_MUSIC to "Música", P_WEATHER to "Reloj y tiempo", P_AGENDA to "Agenda",
-        P_SYSTEM to "Sistema", P_SKY to "Cielo y luna"
+        P_SYSTEM to "Sistema", P_SKY to "Cielo y luna",
+        P_SCREEN to "Tiempo de pantalla", P_REMIND to "Recordatorios"
     )
 
     fun of(ctx: Context): SharedPreferences = ctx.getSharedPreferences("neon", Context.MODE_PRIVATE)
@@ -244,5 +251,24 @@ object Prefs {
 
     fun setPlace(ctx: Context, name: String, lat: Double, lon: Double) {
         of(ctx).edit().putString("place", name).putFloat("lat", lat.toFloat()).putFloat("lon", lon.toFloat()).apply()
+    }
+}
+
+/** Opens an activity from the wallpaper (allowed to start from the background where Android permits it). */
+object Launch {
+    fun activity(ctx: Context, intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            val pi = PendingIntent.getActivity(ctx, intent.hashCode(), intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val opts = if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle()
+            } else null
+            pi.send(ctx, 0, null, null, null, null, opts)
+        } catch (_: Exception) {
+            try { ctx.startActivity(intent) } catch (_: Exception) { }
+        }
     }
 }

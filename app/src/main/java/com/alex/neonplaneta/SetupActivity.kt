@@ -157,6 +157,16 @@ class SetupActivity : Activity() {
         col.addView(button("Permitir el calendario") { requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 2) })
         col.addView(note("Lee los eventos de los calendarios del móvil (Samsung, Google…). Tocar la agenda abre tu calendario."))
 
+        col.addView(header("Tiempo de pantalla"))
+        col.addView(button("Permitir acceso al uso") {
+            try {
+                startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+        })
+        col.addView(note("Activa Neon Planeta en la lista. Solo se usa para mostrar cuánto usas cada app; no sale del móvil."))
+
         col.addView(header("Fondo de pantalla"))
         col.addView(button("Poner como fondo de pantalla") { setWallpaper() })
         col.addView(note("El aspecto, los gestos y los widgets se cambian en la pestaña Personalizar."))
@@ -421,6 +431,12 @@ class SetupActivity : Activity() {
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
+    private fun usageGranted(): Boolean = try {
+        val ops = getSystemService(APP_OPS_SERVICE) as android.app.AppOpsManager
+        ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName) ==
+            android.app.AppOpsManager.MODE_ALLOWED
+    } catch (_: Exception) { false }
+
     private fun updateStatus() {
         val listeners = SysSettings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
         fun line(ok: Boolean, s: String) = (if (ok) "✅ " else "⬜ ") + s
@@ -429,6 +445,7 @@ class SetupActivity : Activity() {
             line(granted(Manifest.permission.RECORD_AUDIO), "Visualizador real"),
             line(Prefs.place(this) != null, "Ciudad"),
             line(granted(Manifest.permission.READ_CALENDAR), "Calendario"),
+            line(usageGranted(), "Tiempo de pantalla"),
         ).joinToString("\n")
         val place = Prefs.place(this)
         placeText.text = if (place != null) "📍 ${place.name}" else "Sin ciudad todavía"

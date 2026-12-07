@@ -53,6 +53,9 @@ abstract class Panel(val key: String) {
     open val hasPhoto: Boolean get() = false
     open fun drawPhoto(c: Canvas) {}
 
+    /** A tap inside the card (card-local coordinates, main thread). Returns true if handled. */
+    open fun onTap(ctx: Context, x: Float, y: Float): Boolean = false
+
     protected fun minuteStamp() = System.currentTimeMillis() / 60_000L
 }
 
@@ -77,6 +80,18 @@ class MusicPanel(ctx: Context, private val music: MusicTracker) : Panel(Prefs.P_
     override val hasPhoto: Boolean get() = music.snapshot().art != null
     override fun draw(c: Canvas) = painter.draw(c, music.snapshot(), music.positionMs(), CardPainter.UI)
     override fun drawPhoto(c: Canvas) = painter.draw(c, music.snapshot(), music.positionMs(), CardPainter.PHOTO)
+
+    override fun onTap(ctx: Context, x: Float, y: Float): Boolean {
+        fun near(cx: Float, r: Float) = Math.hypot((x - cx).toDouble(), (y - Layout.CTRL_Y).toDouble()) <= r
+        when {
+            near(Layout.PLAY_X, 100f) -> music.playPause()
+            near(Layout.PREV_X, 95f) -> music.previous()
+            near(Layout.NEXT_X, 95f) -> music.next()
+            x in Layout.COVER_X..(Layout.COVER_X + Layout.COVER_S) && y in Layout.COVER_Y..(Layout.COVER_Y + Layout.COVER_S) -> music.openApp()
+            else -> return false
+        }
+        return true
+    }
 }
 
 /** Every available panel, keyed by its Prefs key. */
@@ -87,6 +102,8 @@ fun createPanels(ctx: Context, music: MusicTracker, weather: WeatherSource, agen
         Prefs.P_AGENDA to AgendaPanel(ctx, agenda),
         Prefs.P_SYSTEM to SystemPanel(ctx),
         Prefs.P_SKY to SkyPanel(ctx),
+        Prefs.P_SCREEN to ScreenPanel(ctx, ScreenTimeSource(ctx)),
+        Prefs.P_REMIND to ReminderPanel(ctx),
     )
 
 // ===================================================================== 1. Reloj y tiempo
@@ -178,6 +195,13 @@ class AgendaPanel(private val ctx: Context, private val src: AgendaSource) : Pan
     override fun stamp() = minuteStamp() * 1000 + src.version + if (src.hasPermission()) 500 else 0
     override fun tick() = src.tick()
     override fun onShown() = src.invalidate()
+
+    override fun onTap(ctx: Context, x: Float, y: Float): Boolean {
+        val uri = android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
+            .appendPath(System.currentTimeMillis().toString()).build()
+        Launch.activity(ctx, Intent(Intent.ACTION_VIEW, uri))
+        return true
+    }
 
     override fun draw(c: Canvas) {
         val now = Calendar.getInstance()
