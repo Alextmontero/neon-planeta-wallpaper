@@ -30,6 +30,25 @@ class WaterSim {
         fun ratioAt(y: Float) = (0.33f + (y - HORIZON_Y) / 1400f * 0.55f).coerceIn(0.2f, 0.85f)
         fun speedX(y: Float) = C * scaleAt(y)
         fun speedY(y: Float) = C * scaleAt(y) * ratioAt(y)
+
+        /** The water's edge: water is above/left of this line; the bottom right (where the icons go) is land. */
+        private val SHORE = floatArrayOf(
+            1440f, 1990f, 1440f, 2120f, 1150f, 2150f, 1080f, 2260f, 1040f, 2420f, 990f, 2490f,
+            930f, 2600f, 880f, 2730f, 850f, 2880f, 830f, 3088f, 0f, 3088f, 0f, 1990f,
+        )
+
+        private fun inWater(x: Float, y: Float): Boolean {
+            var inside = false
+            val n = SHORE.size / 2
+            var j = n - 1
+            for (i in 0 until n) {
+                val xi = SHORE[i * 2]; val yi = SHORE[i * 2 + 1]
+                val xj = SHORE[j * 2]; val yj = SHORE[j * 2 + 1]
+                if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+                j = i
+            }
+            return inside
+        }
     }
 
     private var h = FloatArray(NX * NY)
@@ -37,6 +56,7 @@ class WaterSim {
     private val cx2 = FloatArray(NY)
     private val cy2 = FloatArray(NY)
     private val edge = FloatArray(NX * NY)
+    private val water = BooleanArray(NX * NY)
     private val maxC: Float
     var energy = 0f; private set
 
@@ -54,8 +74,11 @@ class WaterSim {
         // open lake: waves fade out at the sides and the bottom instead of bouncing back;
         // the far shore (top row) stays a reflecting edge
         for (j in 0 until NY) for (i in 0 until NX) {
-            val dEdge = min(min(i, NX - 1 - i), NY - 1 - j).toFloat()
-            edge[j * NX + i] = (0.9f + 0.1f * (dEdge / 8f).coerceIn(0f, 1f))
+            val k = j * NX + i
+            water[k] = inWater(X0 + (i + 0.5f) * CELL, Y0 + (j + 0.5f) * CELL)
+            // the lake goes on past the left and bottom edges of the screen: waves leave there instead of bouncing
+            val dOpen = min(i, NY - 1 - j).toFloat()
+            edge[k] = if (water[k]) (0.9f + 0.1f * (dOpen / 8f).coerceIn(0f, 1f)) else 0f
         }
     }
 
@@ -77,6 +100,7 @@ class WaterSim {
             for (i in 1 until NX - 1) {
                 val c = h[k]
                 val lap = ax * (h[k - 1] + h[k + 1] - 2f * c) + ay * (h[k - NX] + h[k + NX] - 2f * c)
+                // land cells stay at rest (edge = 0), so the shore reflects the waves
                 val v = (2f * c - hp[k] + lap) * damp * edge[k]
                 hp[k] = v
                 val a = if (v < 0) -v else v
@@ -100,7 +124,7 @@ class WaterSim {
             val dx = (i - ci) / rx
             val dy = (j - cj) / ry
             val d2 = dx * dx + dy * dy
-            if (d2 > 4f) continue
+            if (d2 > 4f || !water[j * NX + i]) continue
             // dip in the middle, small lip around it
             val v = amount * (exp(-d2 * 1.6f) - 0.25f * exp(-(sqrt(d2) - 1.3f) * (sqrt(d2) - 1.3f) * 4f))
             h[j * NX + i] -= v

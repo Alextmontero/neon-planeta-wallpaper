@@ -425,8 +425,10 @@ class InkScene(ctx: Context) {
                 val u = i * WW / MW.toFloat()
                 var x = cx + (u - cx) * scale
                 var y = v * (0.97f + 0.03f * tt) + 8f * (1 - tt)
-                x += 0.9f * sin(v / 15f + wobble * 0.9f)
-                y += 0.4f * sin(u / 40f + wobble * 0.6f)
+                if (wobble != 0f) {          // only when "agua en movimiento" is on: still water otherwise
+                    x += 0.9f * sin(v / 15f + wobble * 0.9f)
+                    y += 0.4f * sin(u / 40f + wobble * 0.6f)
+                }
                 x += WX; y += WY
                 if (fading && a != null) {
                     val n = newAmount(a, x, y)

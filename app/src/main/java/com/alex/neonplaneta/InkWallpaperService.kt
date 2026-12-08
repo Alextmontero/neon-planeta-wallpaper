@@ -237,7 +237,7 @@ class InkWallpaperService : WallpaperService() {
                 c.save()
                 c.translate(offX, offY)
                 c.scale(scale, scale)
-                val wob = if (wobbleOn || animating) SystemClock.uptimeMillis() / 1000f else 0f
+                val wob = if (wobbleOn) SystemClock.uptimeMillis() / 1000f else 0f
                 s.draw(c, a, wob)
                 c.restore()
             } catch (_: Exception) {
