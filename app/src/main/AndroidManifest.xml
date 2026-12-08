@@ -79,6 +79,24 @@
                 android:resource="@xml/wallpaper" />
         </service>
 
+        <!-- Tinta y bambú -->
+        <activity
+            android:name=".InkSettingsActivity"
+            android:exported="true" />
+
+        <service
+            android:name=".InkWallpaperService"
+            android:exported="true"
+            android:label="@string/wp_ink_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper_ink" />
+        </service>
+
         <!-- Only used so Android lets the wallpaper read the current song (media sessions) -->
         <service
             android:name=".MediaListenerService"

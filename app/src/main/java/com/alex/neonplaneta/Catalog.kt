@@ -34,6 +34,15 @@ object Catalog {
             service = NeonWallpaperService::class.java,
             settings = SetupActivity::class.java,
         ),
+        WallpaperStyle(
+            id = "tinta",
+            name = "Tinta y bambú",
+            tagline = "Toca la caña y el charco cambia",
+            preview = R.drawable.jp_thumb,
+            accent = 0xFFD8483A.toInt(),
+            service = InkWallpaperService::class.java,
+            settings = InkSettingsActivity::class.java,
+        ),
     )
 
     fun isActive(ctx: Context, s: WallpaperStyle): Boolean = try {

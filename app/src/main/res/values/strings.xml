@@ -4,4 +4,6 @@
     <string name="wp_neon_name">Neon Planeta</string>
     <string name="listener_name">Neon Planeta (música)</string>
     <string name="wp_desc">Planeta neón animado con reproductor de música y visualizador</string>
+    <string name="wp_ink_name">Tinta y bambú</string>
+    <string name="wp_ink_desc">Paisaje en tinta: toca la caña de bambú para que vierta agua y cambie el widget del charco</string>
 </resources>

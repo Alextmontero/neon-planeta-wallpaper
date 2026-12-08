@@ -224,20 +224,20 @@ object Prefs {
     fun of(ctx: Context): SharedPreferences = ctx.getSharedPreferences("neon", Context.MODE_PRIVATE)
 
     /** All widget keys in the user's order (new ones appended at the end). */
-    fun order(ctx: Context): List<String> {
-        val saved = (of(ctx).getString("order", "") ?: "").split(",").filter { it in ALL }
+    fun order(ctx: Context, prefix: String = ""): List<String> {
+        val saved = (of(ctx).getString(prefix + "order", "") ?: "").split(",").filter { it in ALL }
         return (saved + ALL.filter { it !in saved }).distinct()
     }
 
-    fun setOrder(ctx: Context, keys: List<String>) {
-        of(ctx).edit().putString("order", keys.joinToString(",")).apply()
+    fun setOrder(ctx: Context, keys: List<String>, prefix: String = "") {
+        of(ctx).edit().putString(prefix + "order", keys.joinToString(",")).apply()
     }
 
-    fun isOn(ctx: Context, key: String) = of(ctx).getBoolean("on_$key", true)
+    fun isOn(ctx: Context, key: String, prefix: String = "") = of(ctx).getBoolean("${prefix}on_$key", true)
 
     /** Widgets to show, in order. */
-    fun enabled(ctx: Context): List<String> {
-        val list = order(ctx).filter { isOn(ctx, it) }
+    fun enabled(ctx: Context, prefix: String = ""): List<String> {
+        val list = order(ctx, prefix).filter { isOn(ctx, it, prefix) }
         return list.ifEmpty { listOf(P_MUSIC) }
     }
 
