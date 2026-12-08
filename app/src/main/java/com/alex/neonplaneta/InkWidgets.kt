@@ -33,10 +33,10 @@ import kotlin.random.Random
  * that the scene lays into the pond (multiply blend, perspective, ripples).
  */
 object Ink {
-    const val INK = 0xFF1E1713.toInt()
-    const val SOFT = 0xFF4A3F36.toInt()
-    const val GREY = 0xFF7D7164.toInt()
-    const val FAINT = 0x501E1713
+    const val INK = 0xFF15100C.toInt()
+    const val SOFT = 0xFF3A3029.toInt()
+    const val GREY = 0xFF5E5348.toInt()
+    const val FAINT = 0x6015100C
     const val RED = 0xFFA8281E.toInt()
     const val W = 700f
     const val H = 780f

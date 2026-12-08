@@ -32,7 +32,8 @@ class InkWallpaperService : WallpaperService() {
 
         private var visible = false
         private var animating = false
-        private var animStart = 0L
+        private var anim: InkAnim? = null
+        private var lastFrame = 0L
         private var surfaceW = 1
         private var surfaceH = 1
         private var scale = 1f
@@ -75,7 +76,12 @@ class InkWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             h.removeCallbacks(frame)
             h.removeCallbacks(tick)
-            animating = false
+            h.post {
+                val a = anim
+                if (a != null && !a.swapped && nextIndex != index) { scene?.swap(); index = nextIndex }
+                anim = null
+                animating = false
+            }
             super.onSurfaceDestroyed(holder)
         }
 
@@ -154,23 +160,31 @@ class InkWallpaperService : WallpaperService() {
             w.onShown()
             w.tick()
             s.paint(s.next, w)
+            anim = InkAnim(sameWidget = nextIndex == index)
             animating = true
-            animStart = SystemClock.uptimeMillis()
+            lastFrame = SystemClock.uptimeMillis()
             h.removeCallbacks(frame)
             h.post(frame)
         }
 
         private val frame = object : Runnable {
             override fun run() {
-                val t = (SystemClock.uptimeMillis() - animStart) / 1000f * speed
-                if (t >= InkTimeline.END) {
+                val a = anim ?: return
+                val now = SystemClock.uptimeMillis()
+                a.step((now - lastFrame) / 1000f * speed)
+                lastFrame = now
+                if (a.swapNow) {
                     scene?.swap()
                     index = nextIndex
+                }
+                if (a.done || a.t > 8f) {
+                    if (!a.swapped && nextIndex != index) { scene?.swap(); index = nextIndex }
+                    anim = null
                     animating = false
                     drawNow()
                     return
                 }
-                drawNow(InkTimeline.at(t))
+                drawNow(a)
                 h.postDelayed(this, 16L)
             }
         }
@@ -205,7 +219,7 @@ class InkWallpaperService : WallpaperService() {
 
         // ------------------------------------------------------------------ drawing
 
-        private fun drawNow(f: InkFrame = InkTimeline.REST) {
+        private fun drawNow(a: InkAnim? = null) {
             val s = scene ?: return
             val holder = surfaceHolder ?: return
             var c: Canvas? = null
@@ -220,7 +234,7 @@ class InkWallpaperService : WallpaperService() {
                 c.translate(offX, offY)
                 c.scale(scale, scale)
                 val wob = if (wobbleOn || animating) SystemClock.uptimeMillis() / 1000f else 0f
-                s.draw(c, f, wob)
+                s.draw(c, a, wob)
                 c.restore()
             } catch (_: Exception) {
             } finally {
