@@ -106,21 +106,26 @@ class WaterSim {
         val s = dt / n
         val damp = exp(-s * 1.5f)
         repeat(n) { sub(s, damp) }
-        smooth(0.06f)
-        if (energy < 0.004f) {               // settled: clear the last traces and stop working
+        // both time levels get the same filter: filtering only one would pump energy in and blow up
+        smooth(h, 0.06f)
+        smooth(hp, 0.06f)
+        if (energy < 0.004f || energy > 40f || energy.isNaN()) {   // settled (or, never again, out of control)
             h.fill(0f); hp.fill(0f); energy = 0f; active = false
         }
     }
 
     /** Takes the fine, jittery ripples out quickly, like the water's own viscosity does. */
-    private fun smooth(beta: Float) {
+    private fun smooth(a: FloatArray, beta: Float) {
         for (j in 1 until NY - 1) {
             var k = j * NX + 1
+            var left = a[k - 1]
             for (i in 1 until NX - 1) {
+                val c = a[k]
                 if (water[k]) {
-                    val avg = (h[k - 1] + h[k + 1] + h[k - NX] + h[k + NX]) * 0.25f
-                    h[k] += beta * (avg - h[k])
+                    val avg = (left + a[k + 1] + a[k - NX] + a[k + NX]) * 0.25f
+                    a[k] = c + beta * (avg - c)
                 }
+                left = c
                 k++
             }
         }
