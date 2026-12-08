@@ -57,6 +57,15 @@ class WaterSim {
     private val cy2 = FloatArray(NY)
     private val edge = FloatArray(NX * NY)
     private val water = BooleanArray(NX * NY)
+    private val wet = FloatArray(NX * NY)          // softened water mask, so the gentle swell fades out at the shore
+    private var active = false
+
+    /** Gentle swell that is always there (0 = off). Analytic: it never needs simulating. */
+    var ambient = 0f
+    var ambientT = 0f
+    private val ak = floatArrayOf(0.010f, 0.022f, -0.018f, 0.012f, 0.006f, 0.035f)   // kx, kz per component
+    private val aw = floatArrayOf(0.85f, 1.25f, 1.7f)
+    private val aa = floatArrayOf(3.0f, 1.8f, 1.0f)
     private val maxC: Float
     var energy = 0f; private set
 
@@ -78,16 +87,43 @@ class WaterSim {
             water[k] = inWater(X0 + (i + 0.5f) * CELL, Y0 + (j + 0.5f) * CELL)
             // the lake goes on past the left and bottom edges of the screen: waves leave there instead of bouncing
             val dOpen = min(i, NY - 1 - j).toFloat()
-            edge[k] = if (water[k]) (0.9f + 0.1f * (dOpen / 8f).coerceIn(0f, 1f)) else 0f
+            edge[k] = if (water[k]) (0.9f + 0.1f * (dOpen / 8f).coerceIn(0f, 1f)) * (0.97f + 0.03f * (j / 6f).coerceIn(0f, 1f)) else 0f
+        }
+        for (j in 0 until NY) for (i in 0 until NX) {
+            var sum = 0f; var n = 0
+            for (dj in -3..3) for (di in -3..3) {
+                val jj = j + dj; val ii = i + di
+                if (jj in 0 until NY && ii in 0 until NX) { if (water[jj * NX + ii]) sum += 1f; n++ }
+            }
+            wet[j * NX + i] = if (water[j * NX + i]) sum / n else 0f
         }
     }
 
     fun step(dt: Float) {
-        if (dt <= 0f) return
+        ambientT += dt
+        if (dt <= 0f || !active) return
         val n = max(1, ceil(dt * maxC / 0.55f).toInt())
         val s = dt / n
-        val damp = exp(-s * 0.6f)
+        val damp = exp(-s * 1.5f)
         repeat(n) { sub(s, damp) }
+        smooth(0.06f)
+        if (energy < 0.004f) {               // settled: clear the last traces and stop working
+            h.fill(0f); hp.fill(0f); energy = 0f; active = false
+        }
+    }
+
+    /** Takes the fine, jittery ripples out quickly, like the water's own viscosity does. */
+    private fun smooth(beta: Float) {
+        for (j in 1 until NY - 1) {
+            var k = j * NX + 1
+            for (i in 1 until NX - 1) {
+                if (water[k]) {
+                    val avg = (h[k - 1] + h[k + 1] + h[k - NX] + h[k + NX]) * 0.25f
+                    h[k] += beta * (avg - h[k])
+                }
+                k++
+            }
+        }
     }
 
     private fun sub(dt: Float, damp: Float) {
@@ -114,6 +150,7 @@ class WaterSim {
 
     /** A crater: pushes the water down at (x, y) over an ellipse that follows the perspective. */
     fun impulse(x: Float, y: Float, radius: Float, amount: Float) {
+        active = true
         val ci = ((x - X0) / CELL)
         val cj = ((y - Y0) / CELL)
         val rx = max(1.2f, radius * scaleAt(y) / CELL)
@@ -149,19 +186,68 @@ class WaterSim {
         val s = 0.5f / CELL
         out[0] = ((gx00 * (1 - u) + gx10 * u) * (1 - v) + (gx01 * (1 - u) + gx11 * u) * v) * s
         out[1] = ((gy00 * (1 - u) + gy10 * u) * (1 - v) + (gy01 * (1 - u) + gy11 * u) * v) * s
+        val w = wet[k00] * ambient
+        if (w > 0.01f) {
+            val sc = scaleAt(y)
+            val X = (x - 720f) / sc
+            val Z = (y - HORIZON_Y) / (sc * ratioAt(y))
+            val g = w * gust()
+            for (c in 0 until 3) {
+                val kx = ak[c * 2]; val kz = ak[c * 2 + 1]
+                val cs = kotlin.math.cos(kx * X + kz * Z - aw[c] * ambientT) * aa[c] * g
+                out[0] += cs * kx
+                out[1] += cs * kz * 0.8f
+            }
+        }
     }
+
+    private fun gust() = 0.8f + 0.2f * kotlin.math.sin(0.17f * ambientT)
 
     private val px = IntArray(NX * NY)
 
+    private val cosA = FloatArray(3)
+    private val sinA = FloatArray(3)
+
     /** Light and shade of the waves: crests facing the sky glint, the backs of the waves darken. */
     fun shade(into: Bitmap) {
+        val amb = ambient * gust()
         for (j in 1 until NY - 1) {
+            val y = Y0 + (j + 0.5f) * CELL
+            val sc = scaleAt(y)
+            val Z = (y - HORIZON_Y) / (sc * ratioAt(y))
+            // phases along the row advance by a constant step: rotate instead of calling cos() per cell
+            var c0 = 0f; var s0 = 0f; var c1 = 0f; var s1 = 0f; var c2 = 0f; var s2 = 0f
+            var d0c = 1f; var d0s = 0f; var d1c = 1f; var d1s = 0f; var d2c = 1f; var d2s = 0f
+            if (amb > 0.01f) {
+                val x0 = (X0 + 1.5f * CELL - 720f) / sc
+                for (c in 0 until 3) {
+                    val ph = ak[c * 2] * x0 + ak[c * 2 + 1] * Z - aw[c] * ambientT
+                    val dp = ak[c * 2] * CELL / sc
+                    cosA[c] = kotlin.math.cos(ph); sinA[c] = kotlin.math.sin(ph)
+                    when (c) {
+                        0 -> { c0 = cosA[0]; s0 = sinA[0]; d0c = kotlin.math.cos(dp); d0s = kotlin.math.sin(dp) }
+                        1 -> { c1 = cosA[1]; s1 = sinA[1]; d1c = kotlin.math.cos(dp); d1s = kotlin.math.sin(dp) }
+                        else -> { c2 = cosA[2]; s2 = sinA[2]; d2c = kotlin.math.cos(dp); d2s = kotlin.math.sin(dp) }
+                    }
+                }
+            }
             var k = j * NX + 1
             for (i in 1 until NX - 1) {
-                val sx = h[k + 1] - h[k - 1]
-                val sy = h[k + NX] - h[k - NX]
+                var sx = h[k + 1] - h[k - 1]
+                var sy = h[k + NX] - h[k - NX]
+                if (amb > 0.01f) {
+                    val w = wet[k] * amb * 2f * CELL * 0.5f
+                    if (w > 0f) {
+                        val a0 = c0 * aa[0]; val a1 = c1 * aa[1]; val a2 = c2 * aa[2]
+                        sx += w * (a0 * ak[0] + a1 * ak[2] + a2 * ak[4])
+                        sy += w * 0.8f * (a0 * ak[1] + a1 * ak[3] + a2 * ak[5])
+                    }
+                    var t = c0 * d0c - s0 * d0s; s0 = s0 * d0c + c0 * d0s; c0 = t
+                    t = c1 * d1c - s1 * d1s; s1 = s1 * d1c + c1 * d1s; c1 = t
+                    t = c2 * d2c - s2 * d2s; s2 = s2 * d2c + c2 * d2s; c2 = t
+                }
                 val l = (-0.35f * sx - 0.95f * sy) * 0.55f
-                px[k] = if (l > 0f) {
+                px[k] = if (!water[k]) 0 else if (l > 0f) {
                     val a = (min(1f, l) * 160f).toInt()
                     (a shl 24) or 0xF6F2E9
                 } else {
@@ -174,5 +260,8 @@ class WaterSim {
         into.setPixels(px, 0, NX, 0, 0, NX, NY)
     }
 
-    val calm: Boolean get() = energy < 0.015f
+    /** No impact waves left (the gentle swell does not count). */
+    val calm: Boolean get() = !active || energy < 0.015f
+    /** Anything to draw on the water at all. */
+    val live: Boolean get() = active || ambient > 0.01f
 }

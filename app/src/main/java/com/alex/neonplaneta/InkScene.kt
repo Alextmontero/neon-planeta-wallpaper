@@ -29,7 +29,7 @@ import kotlin.math.sin
  *    rings, trailing ripples and interferences bend the reflections and the widget; the first wave washes
  *    the next widget in.
  */
-class InkAnim(private val sameWidget: Boolean) {
+class InkAnim(private val sameWidget: Boolean, val sim: WaterSim) {
     class Drop(var x: Float, var y: Float, var vx: Float, var vy: Float, val floor: Float, val size: Float, val light: Boolean)
 
     companion object {
@@ -44,7 +44,6 @@ class InkAnim(private val sameWidget: Boolean) {
         const val TW = 0.62f                // oldest water still in the air (s)
     }
 
-    val sim = WaterSim()
     var t = 0f; private set
     private var tilt = 0f                   // degrees, positive = mouth down
     private var omega = 0f
@@ -129,7 +128,7 @@ class InkAnim(private val sameWidget: Boolean) {
             val hit = -omega
             tilt = 0f
             omega = RESTITUTION * hit
-            jitterAmp = min(0.6f, hit * 0.006f)
+            jitterAmp = min(0.3f, hit * 0.003f)
             jitterStart = t
             if (omega < 12f) { omega = 0f; resting = true }
         }
@@ -191,7 +190,7 @@ class InkAnim(private val sameWidget: Boolean) {
 
         if (impact < 0 && landFlow > 0.08f) {
             impact = t
-            sim.impulse(landX, SURFACE, 30f, 9f)
+            sim.impulse(landX, SURFACE, 30f, 7f)
             burst(18, 1f)
             revealing = true
             revealCx = landX
@@ -200,12 +199,12 @@ class InkAnim(private val sameWidget: Boolean) {
             if (landFlow > 0.06f) {
                 // the falling water keeps hammering the surface, a little unevenly
                 val k = dt * 60f
-                sim.impulse(landX + (rnd.nextFloat() - 0.5f) * 16f, SURFACE, 16f, (1.2f + 1.0f * rnd.nextFloat()) * landFlow * k)
+                sim.impulse(landX + (rnd.nextFloat() - 0.5f) * 16f, SURFACE, 16f, (0.8f + 0.6f * rnd.nextFloat()) * landFlow * k)
                 var acc = dt * 40f * landFlow
                 while (acc > 0f) { if (rnd.nextFloat() < acc) burst(1, 0.5f + 0.5f * landFlow); acc -= 1f }
             } else if (t > impact + 0.25f) {
                 tailTime = t
-                sim.impulse(landX, SURFACE, 22f, 3.2f)
+                sim.impulse(landX, SURFACE, 22f, 2.4f)
                 burst(8, 0.6f)
                 tailFade = 0.6f
             }
@@ -236,6 +235,51 @@ class InkAnim(private val sameWidget: Boolean) {
     }
 }
 
+/** What keeps the painting alive between pours: birds crossing the sky now and then, a touch on the water. */
+class InkAmbient {
+    class Bird(var x: Float, var y: Float, val vx: Float, val size: Float, val phase: Float, val flap: Float)
+
+    var t = 0f; private set
+    val birds = ArrayList<Bird>()
+    private var nextFlock = 5f
+    private var nextTouch = 4f
+    private val rnd = java.util.Random()
+
+    fun step(dt: Float, sim: WaterSim) {
+        t += dt
+        if (t >= nextFlock && birds.isEmpty()) {
+            // a small flock comes in from one side, loosely in formation, crosses and leaves
+            val dir = if (rnd.nextBoolean()) 1f else -1f
+            val n = 1 + rnd.nextInt(4)
+            val y0 = 470f + rnd.nextFloat() * 380f
+            val speed = 110f + rnd.nextFloat() * 70f
+            val size = 0.75f + rnd.nextFloat() * 0.4f
+            for (i in 0 until n) {
+                val back = i * (55f + rnd.nextFloat() * 30f)
+                birds.add(Bird(
+                    if (dir > 0) -60f - back else InkScene.DW + 60f + back,
+                    y0 + (i % 2) * 28f + (rnd.nextFloat() - 0.5f) * 30f + i * 10f,
+                    dir * speed * (0.95f + rnd.nextFloat() * 0.1f), size * (0.9f + rnd.nextFloat() * 0.2f),
+                    rnd.nextFloat() * 6.28f, 2.2f + rnd.nextFloat() * 0.8f,
+                ))
+            }
+            nextFlock = t + 22f + rnd.nextFloat() * 38f
+        }
+        val it = birds.iterator()
+        while (it.hasNext()) {
+            val b = it.next()
+            b.x += b.vx * dt
+            b.y += kotlin.math.sin(t * 0.7f + b.phase) * 9f * dt
+            if (b.x < -200f || b.x > InkScene.DW + 200f) it.remove()
+        }
+        if (sim.ambient > 0.01f && t >= nextTouch) {
+            // something lightly touches the water: a tiny ring here and there
+            sim.impulse(60f + rnd.nextFloat() * 820f, 2060f + rnd.nextFloat() * 820f, 6f, 0.5f + rnd.nextFloat() * 0.4f)
+            nextTouch = t + 3f + rnd.nextFloat() * 6f
+        }
+    }
+}
+
 /** Layers cut from the painting and the drawing of each frame, in design space (1440 x 3088). */
 class InkScene(ctx: Context) {
     companion object {
@@ -249,6 +293,7 @@ class InkScene(ctx: Context) {
         const val LIP_X = 420f; const val LIP_Y = 1366.5f
         const val DROP_X = 317.5f; const val DROP_Y = 2109f
         const val WX = 130f; const val WY = 2120f       // widget layer position in the pond
+        const val TREE_X = 0f; const val TREE_Y = 610f
         const val WW = 700; const val WH = 780
         private const val MW = 20; private const val MH = 24
         private const val SW_COLS = 4; private const val SW_ROWS = 48
@@ -272,6 +317,9 @@ class InkScene(ctx: Context) {
     private val post = load(ctx, R.drawable.jp_post)
     private val stream = load(ctx, R.drawable.jp_stream_tile)
     private val splashBmp = load(ctx, R.drawable.jp_splash)
+    private val tree = load(ctx, R.drawable.jp_tree)
+    val sim = WaterSim()
+    val ambient = InkAmbient()
 
     /** A rendered widget plus the soft "calm water" mask behind it. */
     inner class Slot {
@@ -335,15 +383,61 @@ class InkScene(ctx: Context) {
     private val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val KR = 55f            // how strongly the waves bend what is seen through/on the water
 
+    private val treeVerts = FloatArray(15 * 17 * 2)
+    private val birdPath = android.graphics.Path()
+    private val birdPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6201812.toInt(); style = Paint.Style.FILL }
+
+    /** The pine sways from its trunk (off the left edge): tips move most, needles flutter a little. */
+    private fun drawTree(c: Canvas, at: Float) {
+        if (at == 0f) { c.drawBitmap(tree, TREE_X, TREE_Y, bmpPaint); return }
+        val w = tree.width.toFloat()
+        val h = tree.height.toFloat()
+        val gust = 0.7f + 0.3f * sin(0.13f * at) + 0.15f * sin(0.37f * at + 1f)
+        var k = 0
+        for (j in 0..16) {
+            val v = j * h / 16
+            for (i in 0..14) {
+                val u = i * w / 14
+                val reach = (u / w).pow(1.5f)
+                val sway = (7f * sin(0.95f * at + v * 0.004f) * gust + 1.4f * sin(2.6f * at + u * 0.04f + v * 0.03f)) * reach
+                treeVerts[k++] = TREE_X + u + sway
+                treeVerts[k++] = TREE_Y + v - 0.22f * sway * reach + 0.8f * sin(1.9f * at + u * 0.05f) * reach
+            }
+        }
+        c.drawBitmapMesh(tree, 14, 16, treeVerts, 0, null, 0, bmpPaint)
+    }
+
+    /** An ink bird: two curved wings that beat, now and then holding still to glide. */
+    private fun drawBird(c: Canvas, b: InkAmbient.Bird, at: Float) {
+        val L = 26f * b.size
+        val glide = ((sin(at * 0.5f + b.phase) - 0.5f) * 2f).coerceIn(0f, 1f)
+        val beat = sin(at * b.flap * 6.283f + b.phase) * (1f - 0.85f * glide)
+        val tipY = -L * 0.12f + L * 0.5f * beat
+        val p = birdPath
+        p.reset()
+        val dir = if (b.vx > 0) 1f else -1f
+        p.moveTo(b.x - dir * L * 0.08f, b.y)
+        for (s in floatArrayOf(-1f, 1f)) {
+            p.moveTo(b.x, b.y)
+            p.quadTo(b.x + s * L * 0.45f, b.y - L * 0.32f + tipY * 0.4f, b.x + s * L, b.y + tipY)
+            p.quadTo(b.x + s * L * 0.42f, b.y - L * 0.14f + tipY * 0.45f, b.x + dir * L * 0.06f, b.y + L * 0.1f)
+            p.close()
+        }
+        c.drawPath(p, birdPaint)
+        c.drawCircle(b.x + dir * L * 0.05f, b.y + L * 0.05f, L * 0.09f, birdPaint)
+    }
+
     fun draw(c: Canvas, a: InkAnim?, wobble: Float) {
         c.drawBitmap(plate, 0f, 0f, bmpPaint)
         val angle = a?.angle ?: 0f
         val t = a?.t ?: 0f
-        val sim = a?.sim
-        val live = sim != null && !sim.calm
+        val at = if (sim.ambient > 0.01f) ambient.t else 0f
+        for (b in ambient.birds) drawBird(c, b, ambient.t)
+        drawTree(c, at)
+        val live = sim.live
 
         // the pond surface, bent by the waves
-        if (live && sim != null) {
+        if (live) {
             var k = 0
             val w = waterBmp.width.toFloat()
             val h = waterBmp.height.toFloat()
@@ -368,7 +462,7 @@ class InkScene(ctx: Context) {
         }
 
         // glints and shadows of the waves on top of everything in the water
-        if (live && sim != null) {
+        if (live) {
             sim.shade(shadeBmp)
             c.drawBitmap(shadeBmp, null, shadeRect, bmpPaint)
         }
@@ -401,7 +495,7 @@ class InkScene(ctx: Context) {
     /** Fade of the new widget at a point: 0 before the first wave reaches it, 1 once it has passed. */
     private fun newAmount(a: InkAnim, x: Float, y: Float) = ((1.1f - a.revealQ(x, y)) / 0.3f).coerceIn(0f, 1f)
 
-    private fun drawWidget(c: Canvas, slot: Slot, a: InkAnim?, sim: WaterSim?, wobble: Float, old: Boolean) {
+    private fun drawWidget(c: Canvas, slot: Slot, a: InkAnim?, sim: WaterSim, wobble: Float, old: Boolean) {
         if (slot.key.isEmpty()) return
         val fading = a != null
         val centre = if (a != null) newAmount(a, WX + WW / 2f, WY + WH / 2f) else 0f
@@ -412,7 +506,7 @@ class InkScene(ctx: Context) {
                 c.drawBitmap(it, null, calmRect, calmPaint)
             }
         }
-        val live = sim != null && !sim.calm
+        val live = sim.live
         val cx = WW / 2f
         var k = 0
         var ci = 0
@@ -436,7 +530,7 @@ class InkScene(ctx: Context) {
                     if (alpha > 0.01f) anyVisible = true
                     meshColors[ci++] = ((255 * alpha).toInt() shl 24) or 0xFFFFFF
                 }
-                if (live && sim != null) {
+                if (live) {
                     sim.slope(x, y, sl)
                     x -= KR * sl[0]
                     y -= KR * sl[1] * 0.6f
@@ -513,7 +607,7 @@ class InkScene(ctx: Context) {
     fun inWidget(x: Float, y: Float) = wRect.contains(x, y)
 
     fun release() {
-        listOf(plate, tube, post, stream, splashBmp, cur.bmp, next.bmp, waterBmp, shadeBmp).forEach { it.recycle() }
+        listOf(plate, tube, post, stream, splashBmp, tree, cur.bmp, next.bmp, waterBmp, shadeBmp).forEach { it.recycle() }
         cur.calm?.recycle(); next.calm?.recycle()
     }
 }

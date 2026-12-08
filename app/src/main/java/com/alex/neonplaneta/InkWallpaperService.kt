@@ -46,7 +46,8 @@ class InkWallpaperService : WallpaperService() {
 
         private val prefs by lazy { Prefs.of(ctx) }
         private val speed get() = prefs.getFloat("jp_speed", 1f).coerceIn(0.5f, 2f)
-        private val wobbleOn get() = prefs.getBoolean("jp_wobble", false)
+        private val ambientOn get() = prefs.getBoolean("jp_ambient", true)
+        private var looping = false
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
@@ -61,6 +62,7 @@ class InkWallpaperService : WallpaperService() {
                 scene = InkScene(ctx)
                 refreshCurrent(force = true)
                 drawNow()
+                ensureLoop()
             }
         }
 
@@ -80,6 +82,8 @@ class InkWallpaperService : WallpaperService() {
             h.removeCallbacks(tick)
             h.post {
                 choreo?.removeFrameCallback(frame)
+                looping = false
+                lastFrameNs = 0L
                 val a = anim
                 if (a != null && !a.swapped && nextIndex != index) { scene?.swap(); index = nextIndex }
                 anim = null
@@ -96,6 +100,9 @@ class InkWallpaperService : WallpaperService() {
                 music.start()
                 curWidget()?.onShown()
                 h.post(tick)
+                h.post { lastFrameNs = 0L; ensureLoop() }
+            } else {
+                h.post { choreo?.removeFrameCallback(frame); looping = false }
             }
         }
 
@@ -109,7 +116,8 @@ class InkWallpaperService : WallpaperService() {
                     refreshCurrent(force = true)
                     drawNow()
                 }
-                key == "rem_ver" || key == "lat" || key == "jp_wobble" -> h.post { refreshCurrent(force = true); drawNow() }
+                key == "rem_ver" || key == "lat" -> h.post { refreshCurrent(force = true); drawNow() }
+                key == "jp_ambient" -> h.post { lastFrameNs = 0L; ensureLoop(); drawNow() }
             }
         }
 
@@ -120,10 +128,10 @@ class InkWallpaperService : WallpaperService() {
                 if (!visible) return
                 if (!animating) {
                     curWidget()?.tick()
-                    if (refreshCurrent(force = false) || wobbleOn) drawNow()
+                    if (refreshCurrent(force = false) && !looping) drawNow()
                     automation()
                 }
-                h.postDelayed(this, if (wobbleOn && !animating) 66L else 1000L)
+                h.postDelayed(this, 1000L)
             }
         }
 
@@ -163,33 +171,62 @@ class InkWallpaperService : WallpaperService() {
             w.onShown()
             w.tick()
             s.paint(s.next, w)
-            anim = InkAnim(sameWidget = nextIndex == index)
+            anim = InkAnim(sameWidget = nextIndex == index, sim = s.sim)
             animating = true
-            lastFrameNs = 0L
-            choreo?.removeFrameCallback(frame)
+            ensureLoop()
+        }
+
+        private fun ensureLoop() {
+            if (looping || !visible || scene == null) return
+            if (anim == null && !ambientOn && (scene?.sim?.live != true)) return
+            looping = true
             choreo?.postFrameCallback(frame)
         }
 
-        /** Runs on every vsync while the pour is animating. */
+        /**
+         * One loop for everything that moves, on vsync: 60 fps while the cane pours, 30 fps for the
+         * gentle life of the scene (swell, pine, birds), and it stops when nothing moves.
+         */
         private val frame = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
-                val a = anim ?: return
-                val dt = if (lastFrameNs == 0L) 1f / 60f else (frameTimeNanos - lastFrameNs) / 1e9f
-                lastFrameNs = frameTimeNanos
-                a.step(dt * speed)
-                if (a.swapNow) {
-                    scene?.swap()
-                    index = nextIndex
-                }
-                if (a.done || a.t > 8f) {
-                    if (!a.swapped && nextIndex != index) { scene?.swap(); index = nextIndex }
-                    anim = null
-                    animating = false
-                    drawNow()
+                looping = false
+                val s = scene ?: return
+                if (!visible) return
+                val a = anim
+                val amb = ambientOn
+                if (a == null && lastFrameNs != 0L && frameTimeNanos - lastFrameNs < 30_000_000L) {
+                    looping = true
+                    choreo?.postFrameCallback(this)
                     return
                 }
-                drawNow(a)
-                choreo?.postFrameCallback(this)
+                val dt = if (lastFrameNs == 0L) 1f / 60f else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceAtMost(0.1f)
+                lastFrameNs = frameTimeNanos
+                // the swell fades in and out smoothly when the option changes
+                val target = if (amb) 1f else 0f
+                s.sim.ambient += (target - s.sim.ambient) * kotlin.math.min(1f, dt * 1.5f)
+                if (!amb && s.sim.ambient < 0.01f) s.sim.ambient = 0f
+                if (amb || s.ambient.birds.isNotEmpty()) s.ambient.step(dt, s.sim)
+                if (a != null) {
+                    a.step(dt * speed)
+                    if (a.swapNow) {
+                        s.swap()
+                        index = nextIndex
+                    }
+                    if (a.done || a.t > 8f) {
+                        if (!a.swapped && nextIndex != index) { s.swap(); index = nextIndex }
+                        anim = null
+                        animating = false
+                    }
+                } else {
+                    s.sim.step(dt)
+                }
+                drawNow(anim)
+                if (anim != null || amb || s.sim.live || s.ambient.birds.isNotEmpty()) {
+                    looping = true
+                    choreo?.postFrameCallback(this)
+                } else {
+                    lastFrameNs = 0L
+                }
             }
         }
 
@@ -237,8 +274,7 @@ class InkWallpaperService : WallpaperService() {
                 c.save()
                 c.translate(offX, offY)
                 c.scale(scale, scale)
-                val wob = if (wobbleOn) SystemClock.uptimeMillis() / 1000f else 0f
-                s.draw(c, a, wob)
+                s.draw(c, a, 0f)
                 c.restore()
             } catch (_: Exception) {
             } finally {

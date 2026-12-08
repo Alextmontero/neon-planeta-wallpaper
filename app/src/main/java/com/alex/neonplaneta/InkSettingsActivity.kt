@@ -76,7 +76,7 @@ class InkSettingsActivity : Activity() {
         col.addView(header("Animación"))
         col.addView(slider("Velocidad", 15, ((prefs.getFloat("jp_speed", 1f) - 0.5f) * 10).toInt(),
             { "%.1f×".format(Locale("es", "ES"), 0.5f + it / 10f) }) { prefs.edit().putFloat("jp_speed", 0.5f + it / 10f).apply() })
-        col.addView(switchRow("Agua en movimiento", "El widget ondula suavemente (gasta algo más de batería)", "jp_wobble", false))
+        col.addView(switchRow("Paisaje vivo", "El agua se mece, el pino se mueve con el viento y pasan pájaros (gasta algo más de batería)", "jp_ambient", true))
         col.addView(switchRow("Música al darle al play", "Pasa al widget de música", "jp_music_on_play", true))
         col.addView(autoRow())
 
