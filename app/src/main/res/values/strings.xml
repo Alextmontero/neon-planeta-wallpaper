@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Neon Planeta</string>
+    <string name="app_name">Mis Fondos</string>
+    <string name="wp_neon_name">Neon Planeta</string>
     <string name="listener_name">Neon Planeta (música)</string>
     <string name="wp_desc">Planeta neón animado con reproductor de música y visualizador</string>
 </resources>

@@ -2,8 +2,6 @@ package com.alex.neonplaneta
 
 import android.Manifest
 import android.app.Activity
-import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -65,7 +63,19 @@ class SetupActivity : Activity() {
             setBackgroundColor(BG)
             setPadding(0, dp(28), 0, 0)
         }
-        root.addView(text("Neon Planeta", 28f, CYAN).apply { setPadding(dp(24), dp(8), dp(24), dp(10)) })
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(4), dp(24), dp(10))
+        }
+        titleRow.addView(TextView(this).apply {
+            text = "‹"
+            textSize = 34f
+            gravity = Gravity.CENTER
+            setTextColor(LIGHT)
+            setOnClickListener { goBack() }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        titleRow.addView(text("Neon Planeta", 28f, CYAN))
+        root.addView(titleRow)
 
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(20), 0, dp(20), dp(6)) }
         tabHome = tab("Inicio") { showTab(false) }
@@ -165,7 +175,7 @@ class SetupActivity : Activity() {
                 startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS))
             }
         })
-        col.addView(note("Activa Neon Planeta en la lista. Solo se usa para mostrar cuánto usas cada app; no sale del móvil."))
+        col.addView(note("Activa Mis Fondos en la lista. Solo se usa para mostrar cuánto usas cada app; no sale del móvil."))
 
         col.addView(header("Fondo de pantalla"))
         col.addView(button("Poner como fondo de pantalla") { setWallpaper() })
@@ -532,13 +542,15 @@ class SetupActivity : Activity() {
     }
 
     private fun setWallpaper() {
-        val component = ComponentName(this, NeonWallpaperService::class.java)
-        try {
-            startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-                .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component))
-        } catch (_: Exception) {
-            startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+        Catalog.ALL.firstOrNull { it.service == NeonWallpaperService::class.java }?.let { Catalog.apply(this, it) }
+    }
+
+    /** Opened from the gallery: just close. Opened from the system wallpaper picker: show the collection. */
+    private fun goBack() {
+        if (!intent.getBooleanExtra(EXTRA_FROM_GALLERY, false) && isTaskRoot) {
+            startActivity(Intent(this, GalleryActivity::class.java))
         }
+        finish()
     }
 
     // ================================================================= ui helpers
@@ -600,6 +612,7 @@ class SetupActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_FROM_GALLERY = "from_gallery"
         private const val BG = 0xFF05030C.toInt()
         private const val CYAN = 0xFF7DF9FF.toInt()
         private const val PINK = 0xFFFF4FD8.toInt()

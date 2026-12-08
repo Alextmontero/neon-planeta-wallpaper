@@ -1,0 +1,52 @@
+package com.alex.neonplaneta
+
+import android.app.Activity
+import android.app.WallpaperManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.service.wallpaper.WallpaperService
+
+/**
+ * One wallpaper of the collection. To add a new style: write its WallpaperService and settings
+ * activity, declare both in the manifest (service with its own @xml wallpaper file), and add an
+ * entry to [Catalog.ALL]. The gallery picks it up automatically.
+ */
+data class WallpaperStyle(
+    val id: String,
+    val name: String,
+    val tagline: String,
+    val preview: Int,
+    val accent: Int,
+    val service: Class<out WallpaperService>,
+    val settings: Class<out Activity>,
+)
+
+object Catalog {
+
+    val ALL = listOf(
+        WallpaperStyle(
+            id = "neon_planeta",
+            name = "Neon Planeta",
+            tagline = "Planeta neón con monitor de widgets",
+            preview = R.drawable.thumb,
+            accent = 0xFF7DF9FF.toInt(),
+            service = NeonWallpaperService::class.java,
+            settings = SetupActivity::class.java,
+        ),
+    )
+
+    fun isActive(ctx: Context, s: WallpaperStyle): Boolean = try {
+        WallpaperManager.getInstance(ctx).wallpaperInfo?.component == ComponentName(ctx, s.service)
+    } catch (_: Exception) { false }
+
+    /** Opens the system preview of the live wallpaper, where the user confirms home / lock screen. */
+    fun apply(ctx: Activity, s: WallpaperStyle) {
+        try {
+            ctx.startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+                .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(ctx, s.service)))
+        } catch (_: Exception) {
+            ctx.startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+        }
+    }
+}
