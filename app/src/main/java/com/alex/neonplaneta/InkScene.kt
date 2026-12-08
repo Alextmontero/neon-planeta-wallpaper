@@ -25,27 +25,26 @@ import kotlin.math.sin
  *  - water spills from the lip as a real jet (each bit of water keeps the speed it left with and falls with
  *    gravity), it comes out in one gush that dies away as the cane empties;
  *  - once empty, the heavy back end falls back by gravity and hits its stop with a dry knock and a short bounce;
- *  - every impact on the pond starts a train of rings that grows in number as it spreads, strongest near
- *    the impact; the first one washes the next widget in.
+ *  - the pond is a real water surface (wave equation, see WaterSim): every impact digs a small crater whose
+ *    rings, trailing ripples and interferences bend the reflections and the widget; the first wave washes
+ *    the next widget in.
  */
 class InkAnim(private val sameWidget: Boolean) {
-    class Ring(val born: Float, val x: Float, val y: Float, val strength: Float, val seed: Float)
     class Drop(var x: Float, var y: Float, var vx: Float, var vy: Float, val floor: Float, val size: Float, val light: Boolean)
 
     companion object {
         const val G = 12000f                // px/s^2: about 1 m = 1250 px in this painting
         const val SURFACE = InkScene.DROP_Y
-        private const val KW = 700f         // water torque (deg/s^2 when full)
+        private const val KW = 640f         // water torque (deg/s^2 when full)
         private const val KB = 300f         // back-end torque
-        private const val DAMP = 3.5f
-        private const val K_OUT = 13f
+        private const val DAMP = 6f
+        private const val K_OUT = 5f
         private const val PHI0 = 3f         // tilt at which water starts to spill over the lip
         private const val RESTITUTION = 0.28f
-        const val REVEAL_DONE = 700f
         const val TW = 0.62f                // oldest water still in the air (s)
-        fun ringSpeed(strength: Float) = 260f + 140f * strength
     }
 
+    val sim = WaterSim()
     var t = 0f; private set
     private var tilt = 0f                   // degrees, positive = mouth down
     private var omega = 0f
@@ -54,7 +53,7 @@ class InkAnim(private val sameWidget: Boolean) {
     private var rate = 0f
     private var jitterAmp = 0f
     private var jitterStart = -1f
-    val flow: Float get() = min(1f, rate / 3.6f)
+    val flow: Float get() = min(1f, rate / 2.3f)
     /** Canvas rotation of the cane (negative = mouth down). */
     val angle: Float get() {
         val j = if (jitterStart >= 0) jitterAmp * exp(-(t - jitterStart) / 0.07f) * sin(2f * Math.PI.toFloat() * 26f * (t - jitterStart)) else 0f
@@ -69,20 +68,22 @@ class InkAnim(private val sameWidget: Boolean) {
     private var impact = -1f
     private var tailTime = -1f
     private var tailFade = 0f
-    private var nextPourRing = 0f
-    private var dropAcc = 0f
-    private var lastRing = -10f
-    val rings = ArrayList<Ring>()
     val drops = ArrayList<Drop>()
-    var revealRing: Ring? = null; private set
+    private val rnd = java.util.Random()
+
+    // the front of the first wave, which washes in the next widget
+    var revealing = false; private set
+    var frontX = 0f; private set
+    var frontDown = SURFACE; private set
+    var frontUp = SURFACE; private set
+    var revealCx = InkScene.DROP_X; private set
     var swapped = false; private set
     var swapNow = false
-    private val rnd = java.util.Random()
 
     val splash: Float get() = if (impact < 0) 0f else max(landFlow, tailFade)
 
     val done: Boolean get() = resting && (swapped || sameWidget) && drops.isEmpty() &&
-        t - lastRing > 3.0f && t - lastFlowTime > TW + 0.1f
+        sim.calm && t - lastFlowTime > TW + 0.1f
 
     fun step(dtRaw: Float) {
         val dt = dtRaw.coerceIn(0f, 0.05f)
@@ -93,10 +94,25 @@ class InkAnim(private val sameWidget: Boolean) {
         t += dt
         record()
         water(dt)
-        if (!swapped && !sameWidget) {
-            val r = revealRing
-            if (r != null && ringSpeed(r.strength) * (t - r.born) > REVEAL_DONE) { swapped = true; swapNow = true }
+        sim.step(dt)
+        if (revealing) {
+            frontX += WaterSim.speedX(SURFACE) * dt
+            frontDown += WaterSim.speedY(frontDown) * dt
+            frontUp = max(InkScene.WY - 400f, frontUp - WaterSim.speedY(frontUp) * dt)
+            if (!swapped && !sameWidget && revealQ(InkScene.WX, InkScene.WY + InkScene.WH) < 0.8f &&
+                revealQ(InkScene.WX + InkScene.WW, InkScene.WY + InkScene.WH) < 0.8f &&
+                revealQ(InkScene.WX + InkScene.WW, InkScene.WY) < 0.8f) {
+                swapped = true; swapNow = true
+            }
         }
+    }
+
+    /** Normalised distance of a point from the first wave's front (1 = on the front, < 1 = already passed). */
+    fun revealQ(x: Float, y: Float): Float {
+        if (!revealing) return 9f
+        val dx = (x - revealCx) / max(1f, frontX)
+        val dy = if (y >= SURFACE) (y - SURFACE) / max(1f, frontDown - SURFACE) else (SURFACE - y) / max(1f, SURFACE - frontUp)
+        return kotlin.math.sqrt(dx * dx + dy * dy) + 0.05f * sin(x * 0.021f + y * 0.013f) + 0.03f * sin(x * 0.057f - y * 0.031f)
     }
 
     private fun physics(h: Float) {
@@ -115,7 +131,7 @@ class InkAnim(private val sameWidget: Boolean) {
             omega = RESTITUTION * hit
             jitterAmp = min(0.6f, hit * 0.006f)
             jitterStart = t
-            if (omega < 12f) { omega = 0f; resting = volume < 0.05f }
+            if (omega < 12f) { omega = 0f; resting = true }
         }
     }
 
@@ -175,22 +191,21 @@ class InkAnim(private val sameWidget: Boolean) {
 
         if (impact < 0 && landFlow > 0.08f) {
             impact = t
-            val r = addRing(landX, 1f)
-            revealRing = r
+            sim.impulse(landX, SURFACE, 30f, 9f)
             burst(18, 1f)
-            nextPourRing = t + 0.08f
+            revealing = true
+            revealCx = landX
         }
         if (impact >= 0 && tailTime < 0) {
             if (landFlow > 0.06f) {
-                if (t >= nextPourRing) {
-                    addRing(landX + (rnd.nextFloat() - 0.5f) * 18f, (0.3f + 0.3f * rnd.nextFloat()) * landFlow)
-                    nextPourRing = t + 0.05f + rnd.nextFloat() * 0.12f
-                }
-                dropAcc += dt * 40f * landFlow
-                while (dropAcc > 1f) { dropAcc -= 1f; burst(1, 0.5f + 0.5f * landFlow) }
+                // the falling water keeps hammering the surface, a little unevenly
+                val k = dt * 60f
+                sim.impulse(landX + (rnd.nextFloat() - 0.5f) * 16f, SURFACE, 16f, (1.2f + 1.0f * rnd.nextFloat()) * landFlow * k)
+                var acc = dt * 40f * landFlow
+                while (acc > 0f) { if (rnd.nextFloat() < acc) burst(1, 0.5f + 0.5f * landFlow); acc -= 1f }
             } else if (t > impact + 0.25f) {
                 tailTime = t
-                addRing(landX, 0.45f)
+                sim.impulse(landX, SURFACE, 22f, 3.2f)
                 burst(8, 0.6f)
                 tailFade = 0.6f
             }
@@ -204,18 +219,10 @@ class InkAnim(private val sameWidget: Boolean) {
             d.x += d.vx * dt
             d.y += d.vy * dt
             if (d.vy > 0 && d.y > d.floor) {
-                if (d.size > 5f) addRing(d.x, 0.14f, d.floor)
+                sim.impulse(d.x, d.floor, 6f + d.size * 0.6f, 0.25f + d.size * 0.06f)
                 di.remove()
             }
         }
-        rings.removeAll { t - it.born > 4.5f }
-    }
-
-    private fun addRing(x: Float, strength: Float, y: Float = SURFACE): Ring {
-        val r = Ring(t, x, y, strength, rnd.nextFloat() * 6f)
-        rings.add(r)
-        lastRing = t
-        return r
     }
 
     private fun burst(n: Int, power: Float) {
@@ -317,28 +324,54 @@ class InkScene(ctx: Context) {
 
     // ------------------------------------------------------------------ frame
 
-    private val clip = android.graphics.Path()
+    private val waterBmp: Bitmap = Bitmap.createBitmap(plate, 0, WaterSim.Y0.toInt(), plate.width, WaterSim.NY * WaterSim.CELL.toInt())
+    private val shadeBmp: Bitmap = Bitmap.createBitmap(WaterSim.NX, WaterSim.NY, Bitmap.Config.ARGB_8888)
+    private val shadeRect = RectF(0f, WaterSim.Y0, DW, WaterSim.Y0 + WaterSim.NY * WaterSim.CELL)
+    private val wMW = 64
+    private val wMH = 50
+    private val waterVerts = FloatArray((wMW + 1) * (wMH + 1) * 2)
+    private val meshColors = IntArray((MW + 1) * (MH + 1))
+    private val sl = FloatArray(2)
+    private val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val KR = 55f            // how strongly the waves bend what is seen through/on the water
 
     fun draw(c: Canvas, a: InkAnim?, wobble: Float) {
         c.drawBitmap(plate, 0f, 0f, bmpPaint)
         val angle = a?.angle ?: 0f
         val t = a?.t ?: 0f
-        val rings = a?.rings ?: emptyList()
+        val sim = a?.sim
+        val live = sim != null && !sim.calm
 
-        // widgets: the old one outside the spreading ring, the new one inside it
-        val reveal = a?.revealRing
-        if (a != null && reveal != null && !a.swapped) {
-            ringPath(clip, reveal, t, 1.0f)
-            c.save(); c.clipOutPath(clip)
-            drawWidget(c, cur, 1f, rings, t, wobble)
-            c.restore()
-            c.save(); c.clipPath(clip)
-            drawWidget(c, next, 1f, rings, t, wobble)
-            c.restore()
-        } else {
-            drawWidget(c, cur, 1f, rings, t, wobble)
+        // the pond surface, bent by the waves
+        if (live && sim != null) {
+            var k = 0
+            val w = waterBmp.width.toFloat()
+            val h = waterBmp.height.toFloat()
+            for (j in 0..wMH) {
+                val y = WaterSim.Y0 + j * h / wMH
+                for (i in 0..wMW) {
+                    val x = i * w / wMW
+                    sim.slope(x, y, sl)
+                    waterVerts[k++] = x - KR * sl[0]
+                    waterVerts[k++] = y - KR * sl[1] * 0.6f
+                }
+            }
+            c.drawBitmapMesh(waterBmp, wMW, wMH, waterVerts, 0, null, 0, bmpPaint)
         }
-        for (r in rings) drawRing(c, r, t)
+
+        // widgets: the first wave washes the next one in
+        if (a != null && a.revealing && !a.swapped) {
+            drawWidget(c, cur, a, sim, wobble, old = true)
+            drawWidget(c, next, a, sim, wobble, old = false)
+        } else {
+            drawWidget(c, cur, null, sim, wobble, old = true)
+        }
+
+        // glints and shadows of the waves on top of everything in the water
+        if (live && sim != null) {
+            sim.shade(shadeBmp)
+            c.drawBitmap(shadeBmp, null, shadeRect, bmpPaint)
+        }
 
         if (a != null) drawStream(c, a)
         if (a != null && a.splash > 0.02f) {
@@ -363,85 +396,27 @@ class InkScene(ctx: Context) {
         c.drawBitmap(post, POST_X, POST_Y, bmpPaint)
     }
 
-    private val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    private fun rotate(x: Float, y: Float, deg: Float): Pair<Float, Float> {
-        val a = Math.toRadians(deg.toDouble())
-        val dx = x - PIVOT_X
-        val dy = y - PIVOT_Y
-        return Pair((PIVOT_X + dx * cos(a) - dy * sin(a)).toFloat(), (PIVOT_Y + dx * sin(a) + dy * cos(a)).toFloat())
-    }
-
-    // water plane in perspective: Z grows towards the viewer, nearer parts look bigger and lower
-    private val persD = 900f
-    private val persK = 0.3f
-
-    private fun ringPoint(r: InkAnim.Ring, R: Float, th: Float, wob: Float): Pair<Float, Float> {
-        val rr = R * (1f + 0.035f * sin(3 * th + r.seed) + 0.02f * sin(7 * th + r.seed * 2 + wob))
-        val X = rr * cos(th)
-        val Z = (rr * sin(th)).coerceAtMost(persD * 0.8f)
-        val s = 1f / (1f - Z / persD)
-        return Pair(r.x + X * s, r.y + Z * persK * s)
-    }
-
-    private fun ringPath(p: android.graphics.Path, r: InkAnim.Ring, t: Float, grow: Float) {
-        val age = t - r.born
-        val R = (InkAnim.ringSpeed(r.strength) * age + 6f) * grow
-        p.reset()
-        val n = 64
-        for (i in 0..n) {
-            val (x, y) = ringPoint(r, R, (i / n.toFloat()) * 2f * Math.PI.toFloat(), age * 2f)
-            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-        }
-        p.close()
-    }
-
-    private val ringTmp = android.graphics.Path()
-
-    /** A ring train: the leading crest plus more crests behind it as it spreads, strongest near the impact. */
-    private fun drawRing(c: Canvas, r: InkAnim.Ring, t: Float) {
-        val age = t - r.born
-        if (age < 0f) return
-        val r0 = InkAnim.ringSpeed(r.strength) * age + 6f
-        val base = r.strength * exp(-age / 1.0f) / (1f + r0 / 350f)
-        if (base < 0.015f) return
-        val n = min(5, 1 + (age * 6f).toInt())
-        val sp = 14f + 12f * age
-        for (i in 0 until n) {
-            val R = r0 - i * sp
-            if (R < 3f) continue
-            val amp = base * (0.45f + 0.55f * (i + 1) / n)
-            ringPathR(ringTmp, r, R, age)
-            ringLight.strokeWidth = 1.8f + 3.2f * amp
-            ringLight.color = argb((235 * amp).toInt(), 246, 242, 233)
-            c.drawPath(ringTmp, ringLight)
-            ringPathR(ringTmp, r, R + sp * 0.35f, age)
-            ringDark.strokeWidth = 1.5f + 2.6f * amp
-            ringDark.color = argb((170 * amp).toInt(), 58, 48, 40)
-            c.drawPath(ringTmp, ringDark)
-        }
-    }
-
-    private fun ringPathR(p: android.graphics.Path, r: InkAnim.Ring, R: Float, age: Float) {
-        p.reset()
-        val n = 56
-        for (i in 0..n) {
-            val (x, y) = ringPoint(r, R, (i / n.toFloat()) * 2f * Math.PI.toFloat(), age * 2f)
-            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-        }
-        p.close()
-    }
-
     private fun argb(a: Int, r: Int, g: Int, b: Int) = (a.coerceIn(0, 255) shl 24) or (r shl 16) or (g shl 8) or b
 
-    private fun drawWidget(c: Canvas, slot: Slot, fade: Float, rings: List<InkAnim.Ring>, t: Float, wobble: Float) {
-        if (fade <= 0.01f || slot.key.isEmpty()) return
+    /** Fade of the new widget at a point: 0 before the first wave reaches it, 1 once it has passed. */
+    private fun newAmount(a: InkAnim, x: Float, y: Float) = ((1.1f - a.revealQ(x, y)) / 0.3f).coerceIn(0f, 1f)
+
+    private fun drawWidget(c: Canvas, slot: Slot, a: InkAnim?, sim: WaterSim?, wobble: Float, old: Boolean) {
+        if (slot.key.isEmpty()) return
+        val fading = a != null
+        val centre = if (a != null) newAmount(a, WX + WW / 2f, WY + WH / 2f) else 0f
+        val calmFade = if (!fading) 1f else if (old) 1f - centre else centre
         slot.calm?.let {
-            calmPaint.alpha = (255 * 0.62f * fade).toInt()
-            c.drawBitmap(it, null, calmRect, calmPaint)
+            if (calmFade > 0.01f) {
+                calmPaint.alpha = (255 * 0.62f * calmFade).toInt()
+                c.drawBitmap(it, null, calmRect, calmPaint)
+            }
         }
+        val live = sim != null && !sim.calm
         val cx = WW / 2f
         var k = 0
+        var ci = 0
+        var anyVisible = !fading
         for (j in 0..MH) {
             val v = j * WH / MH.toFloat()
             val tt = v / WH
@@ -453,48 +428,24 @@ class InkScene(ctx: Context) {
                 x += 0.9f * sin(v / 15f + wobble * 0.9f)
                 y += 0.4f * sin(u / 40f + wobble * 0.6f)
                 x += WX; y += WY
-                for (r in rings) {
-                    if (r.strength < 0.12f) continue
-                    val age = t - r.born
-                    val r0 = InkAnim.ringSpeed(r.strength) * age + 6f
-                    val amp = 16f * r.strength * exp(-age / 1.0f) / (1f + r0 / 350f)
-                    if (amp < 0.3f) continue
-                    val dx = x - r.x
-                    val dy = y - r.y
-                    // distance on the water plane (undo the perspective)
-                    val Z = if (dy > 0) dy / (persK + dy / persD) else dy / persK
-                    val X = dx * (1f - Z.coerceAtMost(persD * 0.8f) / persD)
-                    val d = hypot(X, Z) + 1e-3f
-                    val nCr = min(5, 1 + (age * 6f).toInt())
-                    val sp = 14f + 12f * age
-                    val behind = r0 - d
-                    if (behind < -sp || behind > nCr * sp + sp) continue
-                    val env = ((behind + sp) / sp).coerceIn(0f, 1f) * ((nCr * sp + sp - behind) / sp).coerceIn(0f, 1f)
-                    val wave = amp * env * sin(2f * Math.PI.toFloat() * behind / sp)
-                    val len = hypot(dx, dy) + 1e-3f
-                    x += wave * dx / len
-                    y += wave * dy / len * 0.6f
+                if (fading && a != null) {
+                    val n = newAmount(a, x, y)
+                    val alpha = if (old) 1f - n else n
+                    if (alpha > 0.01f) anyVisible = true
+                    meshColors[ci++] = ((255 * alpha).toInt() shl 24) or 0xFFFFFF
+                }
+                if (live && sim != null) {
+                    sim.slope(x, y, sl)
+                    x -= KR * sl[0]
+                    y -= KR * sl[1] * 0.6f
                 }
                 meshVerts[k++] = x
                 meshVerts[k++] = y
             }
         }
-        inkPaint.alpha = (255 * fade).toInt()
-        c.drawBitmapMesh(slot.bmp, MW, MH, meshVerts, 0, null, 0, inkPaint)
-    }
-
-    private fun oldCenter(y: Float): Float {
-        val n = STREAM_PTS.size / 2
-        if (y <= STREAM_PTS[1]) return STREAM_PTS[0]
-        for (i in 0 until n - 1) {
-            val y0 = STREAM_PTS[i * 2 + 1]
-            val y1 = STREAM_PTS[i * 2 + 3]
-            if (y <= y1) {
-                val tq = (y - y0) / (y1 - y0)
-                return STREAM_PTS[i * 2] + (STREAM_PTS[i * 2 + 2] - STREAM_PTS[i * 2]) * tq
-            }
-        }
-        return STREAM_PTS[(n - 1) * 2]
+        if (!anyVisible) return
+        inkPaint.alpha = 255
+        c.drawBitmapMesh(slot.bmp, MW, MH, meshVerts, 0, if (fading) meshColors else null, 0, inkPaint)
     }
 
     private val smp = FloatArray(5)
@@ -529,7 +480,7 @@ class InkScene(ctx: Context) {
                 val sp = hypot(vx, vy)
                 tx = vx / sp; ty = vy / sp
                 val v0 = max(80f, hypot(smp[2], smp[3]))
-                width = (18f + 30f * fl) * kotlin.math.sqrt(v0 / sp).coerceIn(0.45f, 1f) * 1.8f
+                width = (22f + 36f * fl) * kotlin.math.sqrt(v0 / sp).coerceIn(0.45f, 1f) * 1.8f
                 if (y > InkAnim.SURFACE + 6f) { alpha = 0f; y = InkAnim.SURFACE + 6f }
                 alpha *= (0.7f + 0.3f * fl)
             } else alpha = 0f
@@ -560,7 +511,7 @@ class InkScene(ctx: Context) {
     fun inWidget(x: Float, y: Float) = wRect.contains(x, y)
 
     fun release() {
-        listOf(plate, tube, post, stream, splashBmp, cur.bmp, next.bmp).forEach { it.recycle() }
+        listOf(plate, tube, post, stream, splashBmp, cur.bmp, next.bmp, waterBmp, shadeBmp).forEach { it.recycle() }
         cur.calm?.recycle(); next.calm?.recycle()
     }
 }

@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
+import android.view.Choreographer
 import android.view.SurfaceHolder
 import kotlin.math.max
 
@@ -33,7 +34,8 @@ class InkWallpaperService : WallpaperService() {
         private var visible = false
         private var animating = false
         private var anim: InkAnim? = null
-        private var lastFrame = 0L
+        private var lastFrameNs = 0L
+        private var choreo: Choreographer? = null
         private var surfaceW = 1
         private var surfaceH = 1
         private var scale = 1f
@@ -55,6 +57,7 @@ class InkWallpaperService : WallpaperService() {
             prefs.registerOnSharedPreferenceChangeListener(this)
             music.start()
             h.post {
+                choreo = Choreographer.getInstance()
                 scene = InkScene(ctx)
                 refreshCurrent(force = true)
                 drawNow()
@@ -74,9 +77,9 @@ class InkWallpaperService : WallpaperService() {
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-            h.removeCallbacks(frame)
             h.removeCallbacks(tick)
             h.post {
+                choreo?.removeFrameCallback(frame)
                 val a = anim
                 if (a != null && !a.swapped && nextIndex != index) { scene?.swap(); index = nextIndex }
                 anim = null
@@ -162,17 +165,18 @@ class InkWallpaperService : WallpaperService() {
             s.paint(s.next, w)
             anim = InkAnim(sameWidget = nextIndex == index)
             animating = true
-            lastFrame = SystemClock.uptimeMillis()
-            h.removeCallbacks(frame)
-            h.post(frame)
+            lastFrameNs = 0L
+            choreo?.removeFrameCallback(frame)
+            choreo?.postFrameCallback(frame)
         }
 
-        private val frame = object : Runnable {
-            override fun run() {
+        /** Runs on every vsync while the pour is animating. */
+        private val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
                 val a = anim ?: return
-                val now = SystemClock.uptimeMillis()
-                a.step((now - lastFrame) / 1000f * speed)
-                lastFrame = now
+                val dt = if (lastFrameNs == 0L) 1f / 60f else (frameTimeNanos - lastFrameNs) / 1e9f
+                lastFrameNs = frameTimeNanos
+                a.step(dt * speed)
                 if (a.swapNow) {
                     scene?.swap()
                     index = nextIndex
@@ -185,7 +189,7 @@ class InkWallpaperService : WallpaperService() {
                     return
                 }
                 drawNow(a)
-                h.postDelayed(this, 16L)
+                choreo?.postFrameCallback(this)
             }
         }
 
@@ -246,6 +250,7 @@ class InkWallpaperService : WallpaperService() {
             prefs.unregisterOnSharedPreferenceChangeListener(this)
             h.removeCallbacksAndMessages(null)
             h.post {
+                choreo?.removeFrameCallback(frame)
                 scene?.release()
                 scene = null
                 thread.quitSafely()
