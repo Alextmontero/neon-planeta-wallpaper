@@ -66,6 +66,8 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     protected abstract fun draw()
     /** Nothing moves and nothing will by itself. */
     protected abstract fun still(): Boolean
+    /** A page has just been painted; still on the painter's thread. */
+    protected open fun painted(next: Boolean, page: Bitmap) {}
     /** A touch on the scene itself, on the GL thread. */
     protected open fun touched(x: Float, y: Float) {}
 
@@ -118,6 +120,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
             s.bmp.eraseColor(0)
             draw(Canvas(s.bmp))
             s.tag = tag
+            painted(next, s.bmp)
             val small = Bitmap.createScaledBitmap(s.bmp, 16, 16, true)
             var r = 0.0; var g = 0.0; var b = 0.0
             for (y in 0 until 16) for (x in 0 until 16) {
