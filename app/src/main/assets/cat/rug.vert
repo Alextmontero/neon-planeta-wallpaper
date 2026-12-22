@@ -4,10 +4,10 @@ uniform vec4 uView; uniform float uWave; uniform float uT;
 out vec2 vT; out vec3 vN; out vec3 vW; out float vCrest;
 const float X = 0.46, FAR = 5.60, NEAR = 4.02;
 float lift(vec2 p, out float dv){
-  float c = uWave*1.30 - 0.15, w = 0.060 + 0.018*uWave, d = (p.y - c - 0.018*sin(p.x*5.0 + 1.0))/w, a = 0.085*smoothstep(-0.02, 0.10, uWave)*smoothstep(1.02, 0.86, uWave);
+  float c = uWave*1.30 - 0.15, w = 0.060 + 0.018*uWave, d = (p.y - c - 0.018*sin(p.x*5.0 + 1.0))/w, a = 0.085*ss(-0.02, 0.10, uWave)*ss(1.02, 0.86, uWave);
   float g = a*exp(-d*d); dv = -2.0*d/w*g;
   // it settles with a few smaller ripples behind
-  float q = (c - p.y)/0.10; if (q > 0.0) { float r = a*0.16*exp(-q*0.8)*sin(q*4.2)*smoothstep(0.0, 1.0, q); g += r; dv += -a*0.16*exp(-q*0.8)*cos(q*4.2)*42.0*smoothstep(0.0, 1.0, q); }
+  float q = (c - p.y)/0.10; if (q > 0.0) { float r = a*0.16*exp(-q*0.8)*sin(q*4.2)*ss(0.0, 1.0, q); g += r; dv += -a*0.16*exp(-q*0.8)*cos(q*4.2)*42.0*ss(0.0, 1.0, q); }
   return g;
 }
 void main(){
