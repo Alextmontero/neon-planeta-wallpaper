@@ -6,4 +6,8 @@
     <string name="wp_desc">Planeta neón animado con reproductor de música y visualizador</string>
     <string name="wp_ink_name">Tinta y bambú</string>
     <string name="wp_ink_desc">Paisaje en tinta: toca la caña de bambú para que vierta agua y cambie el widget del charco</string>
+    <string name="wp_tv_name">Tele de los 80</string>
+    <string name="wp_tv_desc">Una tele de tubo encendida: gira la rueda y cambia de canal, cada canal es un widget</string>
+    <string name="wp_cat_name">El gato</string>
+    <string name="wp_cat_desc">Un gato que vive en tu pantalla: tócalo y le da la vuelta a la alfombra para enseñarte otro widget</string>
 </resources>

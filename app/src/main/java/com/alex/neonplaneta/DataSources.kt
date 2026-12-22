@@ -276,6 +276,9 @@ object Astro {
         return altitude(if (moon) moon(d) else sun(d), d, lat, lon)
     }
 
+    /** Height of the sun over the horizon, in degrees. */
+    fun sunAltitude(ms: Long, lat: Double, lon: Double) = alt(false, ms, lat, lon)
+
     /** Moon phase as a fraction of the synodic month: 0 = new, 0.5 = full. */
     fun phase(ms: Long): Double {
         val jd = ms / 86_400_000.0 + 2440587.5

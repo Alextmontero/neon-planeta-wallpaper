@@ -43,6 +43,24 @@ object Catalog {
             service = InkWallpaperService::class.java,
             settings = InkSettingsActivity::class.java,
         ),
+        WallpaperStyle(
+            id = "tele",
+            name = "Tele de los 80",
+            tagline = "Gira la rueda y cambia de canal",
+            preview = R.drawable.tv_thumb,
+            accent = 0xFFFFB14A.toInt(),
+            service = TvWallpaperService::class.java,
+            settings = TvSettingsActivity::class.java,
+        ),
+        WallpaperStyle(
+            id = "gato",
+            name = "El gato",
+            tagline = "Tócalo y le da la vuelta a la alfombra",
+            preview = R.drawable.cat_thumb,
+            accent = 0xFFE08A3C.toInt(),
+            service = CatWallpaperService::class.java,
+            settings = CatSettingsActivity::class.java,
+        ),
     )
 
     fun isActive(ctx: Context, s: WallpaperStyle): Boolean = try {
