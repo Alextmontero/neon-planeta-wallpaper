@@ -43,6 +43,15 @@ object Catalog {
             service = InkWallpaperService::class.java,
             settings = InkSettingsActivity::class.java,
         ),
+        WallpaperStyle(
+            id = "tele",
+            name = "Tele de los 80",
+            tagline = "Gira la rueda y cambia de canal",
+            preview = R.drawable.tv_thumb,
+            accent = 0xFFFFB14A.toInt(),
+            service = TvWallpaperService::class.java,
+            settings = TvSettingsActivity::class.java,
+        ),
     )
 
     fun isActive(ctx: Context, s: WallpaperStyle): Boolean = try {
