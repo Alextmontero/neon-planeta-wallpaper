@@ -322,7 +322,6 @@ class CatBrain(seed: Int = 1) {
         face(-0.4f, 0.4f); if (!hurry) face(-2.4f, 0.4f)
         face(1.5f, 0.2f)
         hold(Postures.CROUCH.with(Pose.PZ to 10f), 0.9f, 0.7f)
-        if (rnd.nextFloat() < 0.25f) { loafHere(sec * 0.5f); return }
         free = true; lookAt = null
         target = Postures.CURL; softness = 0.55f
         rest(1.2f); shut = 1f
