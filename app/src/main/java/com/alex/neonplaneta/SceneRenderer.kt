@@ -199,11 +199,16 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
 
     // ================================================================= tools
 
+    /** Pieces shared between shaders: a marker line and what goes in its place. */
+    protected val inserts = HashMap<String, String>()
+
     protected fun asset(name: String) = ctx.assets.open("$dir/$name").use { it.readBytes() }
 
     private fun shader(type: Int, name: String): Int {
         val s = G.glCreateShader(type)
-        G.glShaderSource(s, String(asset("common.glsl")) + "\n" + String(asset(name)))
+        var src = String(asset(name))
+        for ((mark, text) in inserts) src = src.replace(mark, text)
+        G.glShaderSource(s, String(asset("common.glsl")) + "\n" + src)
         G.glCompileShader(s)
         val ok = IntArray(1)
         G.glGetShaderiv(s, G.GL_COMPILE_STATUS, ok, 0)

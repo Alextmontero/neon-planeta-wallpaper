@@ -43,6 +43,8 @@ abstract class SceneWallpaperService : WallpaperService() {
     protected open fun applyPrefs(r: SceneRenderer, p: SharedPreferences) {}
     protected open fun onShown(r: SceneRenderer, hiddenMs: Long) {}
     protected open val listensToMusic = false
+    /** A touch on a widget that has nothing to do there calls the next one. */
+    protected open val missMeansNext = false
 
     override fun onCreateEngine(): Engine = SceneEngine()
 
@@ -309,7 +311,10 @@ abstract class SceneWallpaperService : WallpaperService() {
                 is Hit.Widget -> if (!renderer.switching) work.post {
                     if (switching) return@post
                     val w = cur() ?: return@post
-                    main.post { if (w.onTap(ctx, h.x, h.y)) work.postDelayed({ refresh(force = true) }, 250L) }
+                    main.post {
+                        if (w.onTap(ctx, h.x, h.y)) work.postDelayed({ refresh(force = true) }, 250L)
+                        else if (missMeansNext) work.post { switchTo(-1) }
+                    }
                 }
             }
         }

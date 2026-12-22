@@ -115,6 +115,24 @@
                 android:resource="@xml/wallpaper_tv" />
         </service>
 
+        <!-- El gato -->
+        <activity
+            android:name=".CatSettingsActivity"
+            android:exported="true" />
+
+        <service
+            android:name=".CatWallpaperService"
+            android:exported="true"
+            android:label="@string/wp_cat_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper_cat" />
+        </service>
+
         <!-- Only used so Android lets the wallpaper read the current song (media sessions) -->
         <service
             android:name=".MediaListenerService"

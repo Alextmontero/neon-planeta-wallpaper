@@ -52,6 +52,15 @@ object Catalog {
             service = TvWallpaperService::class.java,
             settings = TvSettingsActivity::class.java,
         ),
+        WallpaperStyle(
+            id = "gato",
+            name = "El gato",
+            tagline = "Tócalo y le da la vuelta a la alfombra",
+            preview = R.drawable.cat_thumb,
+            accent = 0xFFE08A3C.toInt(),
+            service = CatWallpaperService::class.java,
+            settings = CatSettingsActivity::class.java,
+        ),
     )
 
     fun isActive(ctx: Context, s: WallpaperStyle): Boolean = try {
