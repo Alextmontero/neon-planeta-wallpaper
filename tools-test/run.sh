@@ -19,7 +19,7 @@ seed(){
 cat > neon.xml <<X
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
-<boolean name="${PX}ambient" value="false"/><int name="${PX}light" value="${LIGHT:-0}"/><string name="place">Toledo</string><float name="lat" value="39.86"/><float name="lon" value="-4.02"/>
+<boolean name="${PX}ambient" value="${AMB:-true}"/><int name="${PX}light" value="${LIGHT:-0}"/><string name="place">Toledo</string><float name="lat" value="39.86"/><float name="lon" value="-4.02"/>
 <string name="${PX}order">$1</string>
 <string name="reminders">[{"id":1,"text":"Llamar al banco por la hipoteca","due":$((NOW+3600000))},{"id":2,"text":"Comprar leche","due":0},{"id":3,"text":"Renovar el DNI","due":$((NOW+90000000))},{"id":4,"text":"Sacar la basura","due":0}]</string>
 </map>
