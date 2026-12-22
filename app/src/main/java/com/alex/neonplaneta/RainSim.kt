@@ -84,10 +84,10 @@ class RainSim(seed: Int = 1) {
         if (d.r < 8f && !d.runs) { d.r -= dt * (0.10f + 0.10f * d.seed); if (d.r < 2.2f) { d.dead = true; return } } else if (!d.runs) d.r -= dt * 0.035f
 
         // the glass is not equally clean everywhere: here it holds the drop, a little further on it lets go
-        val hold = 18.5f + 8f * noise(d.x / 95f, d.y / 120f, 21) + (if (inText(d.x, d.y)) 3f else 0f)
+        val hold = 18.5f + 8f * noise(d.x / 95f, d.y / 120f, 21) + (if (inText(d.x, d.y)) 3f else if (d.y < y0 && d.x > x0 - 30f && d.x < x1 + 30f) 9f else 0f)
         val pull = d.r - hold * (if (d.runs) 0.74f else 1f)
         val top = if (d.fuel > 0f) 120f + 60f * noise(d.x / 60f, d.y / 70f, 5) else if (pull > 0f) min(980f, 34f * pull.pow(1.25f) + 26f) * (0.72f + 0.5f * (noise(d.x / 40f, d.y / 90f, 33) * 0.5f + 0.5f)) else 0f
-        if (!d.runs && pull > 0f && d.age > 0.25f) { d.runs = true; d.next = d.y + d.r }
+        if (!d.runs && pull > 0f && d.age > 0.25f && !inText(d.x, d.y)) { d.runs = true; d.next = d.y + d.r }
         if (d.runs) {
             // it starts slowly, stretching, and brakes sooner than it speeds up
             d.vy += (top - d.vy) * (1 - exp(-dt * (if (top > d.vy) 3.4f else 7f)))
@@ -98,7 +98,7 @@ class RainSim(seed: Int = 1) {
             d.vx += (lean * d.vy - d.vx) * min(1f, dt * 7f)
             val ox = d.x; val oy = d.y
             d.x += d.vx * dt; d.y += d.vy * dt
-            if (d.vy > 2f) wipes.add(floatArrayOf(ox, oy - d.r * 0.2f, d.x, d.y, d.r * (if (d.fuel > 0f) 0.85f else 0.95f), 1f))
+            if (d.vy > 2f) wipes.add(floatArrayOf(ox, oy - d.r * 0.2f, d.x, d.y, d.r * (if (d.fuel > 0f) 0.85f else 0.95f), if (inText(d.x, d.y)) 0.55f else 1f))
             if (d.fuel > 0f) { d.fuel -= d.vy * dt; if (d.fuel <= 0f) { d.fuel = 0f; d.runs = false; d.vy = 0f; d.vx = 0f; d.lv = 5f } }
             // the string of beads it leaves
             if (d.y > d.next && d.r > 6f) {

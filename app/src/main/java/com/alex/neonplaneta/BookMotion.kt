@@ -16,7 +16,7 @@ class Stand(@JvmField val d: Float, @JvmField val h: Float, @JvmField val move: 
     private var was = 0f; private var speed = 0f; private var first = true
     private val hz = 7.4f - 3.6f * min(1f, h); private val own = 0.85f + 0.3f * ((seed * 0.618f) % 1f)
 
-    fun kick(k: Float) { v += k * own; wv += k * 0.9f * (if (seed % 2 == 0) 1f else -1f) * own }
+    fun kick(k: Float) { v += k * own; wv += k * 0.40f * (if (seed % 2 == 0) 1f else -1f) * own }
 
     /** [open]: the angle between the two pages it stands on; [turn]: how fast its own page is swinging round. */
     fun step(dt: Float, open: Float, t: Float, life: Float, level: Float) {
@@ -33,7 +33,7 @@ class Stand(@JvmField val d: Float, @JvmField val h: Float, @JvmField val move: 
             Cut.SWING -> {
                 // hanging from threads: a little pendulum in the draught of the room, or of the page
                 val p = 2 * PI.toFloat() * (0.95f - 0.35f * h) * own
-                wv += (-p * p * w - 2 * 0.055f * p * wv + (Drift.two(t * 0.55f, seed + 9) * 0.62f * life) + a * 0.06f * (if (seed % 2 == 0) 1f else -1f)) * dt; w = (w + wv * dt).coerceIn(-0.35f, 0.35f)
+                wv += (-p * p * w - 2 * 0.085f * p * wv + (Drift.two(t * 0.55f, seed + 9) * 0.62f * life) + a * 0.06f * (if (seed % 2 == 0) 1f else -1f)) * dt; w = (w + wv * dt).coerceIn(-0.35f, 0.35f)
                 rot = w * shy
             }
             Cut.TURN -> rot = Drift.two(t * 0.16f, seed) * 0.13f * life

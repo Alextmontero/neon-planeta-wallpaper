@@ -19,7 +19,7 @@ import kotlin.random.Random
 class RainRenderer(ctx: Context) : SceneRenderer(ctx, "rain", 1180, 1040) {
 
     companion object {
-        const val X = 130f; const val Y = 300f
+        const val X = 130f; const val Y = 262f
         private const val CW = 720; private const val CH = 1544        // the street
         private const val MW = 360; private const val MH = 772         // the mist
         private val DOWN = floatArrayOf(2f / DW, 2f / DH, -1f, -1f)    // design units -> a texture with the same y
@@ -80,7 +80,11 @@ class RainRenderer(ctx: Context) : SceneRenderer(ctx, "rain", 1180, 1040) {
         val s = Bitmap.createScaledBitmap(page, w, h, true); val px = IntArray(w * h); s.getPixels(px, 0, w, 0, 0, w, h)
         val o = ArrayList<Float>()
         fun ink(x: Int, y: Int) = x in 0 until w && y in 0 until h && (px[y * w + x] ushr 24) > 120
-        for (y in 0 until h - 1) for (x in 1 until w - 1) if (ink(x, y) && !ink(x, y + 1) && !ink(x - 1, y + 1) && !ink(x + 1, y + 1) && ink(x - 1, y) && ink(x + 1, y) && !ink(x - 3, y) && !ink(x + 3, y)) { o.add(X + (x + 0.5f) * 5f); o.add(Y + (y + 1) * 5f) }
+        for (y in 0 until h - 1) for (x in 1 until w - 1) if (ink(x, y) && !ink(x, y + 1) && !ink(x - 1, y + 1) && !ink(x + 1, y + 1) && ink(x - 1, y) && ink(x + 1, y) && !ink(x - 3, y) && !ink(x + 3, y)) {
+            // and only where nothing written lies further down, so that the water never runs over it
+            var free = true; var v = y + 3; while (free && v < h) { for (u in -7..7) if (ink(x + u, v)) free = false; v += 2 }
+            if (free) { o.add(X + (x + 0.5f) * 5f); o.add(Y + (y + 1) * 5f) }
+        }
         later.add(next to o.toFloatArray())
     }
 
@@ -144,7 +148,7 @@ class RainRenderer(ctx: Context) : SceneRenderer(ctx, "rain", 1180, 1040) {
         // night, dusk, day: lights and sky; colour of the sky; density and light of the mist; how dark the strokes
         val mix = key(dayNow, floatArrayOf(1f, 0f), floatArrayOf(0.85f, 0.28f), floatArrayOf(0.05f, 0.85f))
         val tint = key(dayNow, floatArrayOf(0.5f, 0.66f, 1.2f), floatArrayOf(0.55f, 0.72f, 1.25f), floatArrayOf(1f, 1f, 1f))
-        val fog = key(dayNow, floatArrayOf(0.92f, 0.46f, 0.475f, 0.51f, 0.62f), floatArrayOf(0.92f, 0.36f, 0.39f, 0.46f, 0.45f), floatArrayOf(0.92f, 0.40f, 0.42f, 0.44f, 0.30f))
+        val fog = key(dayNow, floatArrayOf(0.92f, 0.46f, 0.475f, 0.51f, 0.54f), floatArrayOf(0.92f, 0.36f, 0.39f, 0.46f, 0.45f), floatArrayOf(0.92f, 0.40f, 0.42f, 0.44f, 0.30f))
         G.glDisable(G.GL_DEPTH_TEST)
         street(mix, tint)
         mist()
