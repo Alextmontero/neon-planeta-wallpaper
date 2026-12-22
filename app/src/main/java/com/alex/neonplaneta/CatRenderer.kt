@@ -49,6 +49,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     }
 
     override val needsDepth = true
+    override val neverBlack = true
     @Volatile var coat = 0
     private val brain = CatBrain(System.nanoTime().toInt())
     /** Where the cat is on the design plane: x, y, radius for some of its parts. */
@@ -80,13 +81,14 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     override fun setup() {
         inserts["//COAT"] = String(asset("coat.glsl"))
         prog("back", "quad.vert", "back.frag")
-        prog("soft", "quad.vert", "soft.frag")
         prog("rug", "rug.vert", "rug.frag")
-        prog("shadow", "quad.vert", "shadow.frag")
-        prog("cat", "cat.vert", "cat.frag")
-        prog("eye", "eye.vert", "eye.frag")
-        prog("hair", "hair.vert", "hair.frag")
-        prog("mote", "mote.vert", "mote.frag")
+        // the room and the widget come first: whatever else fails, they stay
+        tryProg("soft", "quad.vert", "soft.frag")
+        tryProg("shadow", "quad.vert", "shadow.frag")
+        if (!tryProg("cat", "cat.vert", "cat.frag")) tryProg("cat", "cat.vert", "cat_plain.frag")
+        tryProg("eye", "eye.vert", "eye.frag")
+        tryProg("hair", "hair.vert", "hair.frag")
+        tryProg("mote", "mote.vert", "mote.frag")
         for (n in listOf("night", "day", "lamp", "sun")) texs[n] = tex("$n.webp")
         texs["lut"] = lut("lut.png")
         moteVao = instanced(1 to 4)
@@ -172,6 +174,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, shadeFbo)
         G.glFramebufferTexture2D(G.GL_FRAMEBUFFER, G.GL_DEPTH_ATTACHMENT, G.GL_TEXTURE_2D, shadeTex, 0)
         G.glDrawBuffers(1, intArrayOf(G.GL_NONE), 0)
+        val st = G.glCheckFramebufferStatus(G.GL_FRAMEBUFFER)
+        if (st != G.GL_FRAMEBUFFER_COMPLETE) note("mapa de sombras incompleto ($st)")
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0)
     }
 
@@ -245,7 +249,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     override fun draw() {
         val l = light()
         aim(l)
-        shadowMap()
+        if (has("cat")) shadowMap()
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0)
         G.glViewport(0, 0, sw, sh)
         G.glDepthMask(true)
@@ -261,9 +265,11 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
 
         G.glEnable(G.GL_BLEND)
         G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
-        p = use("soft")
-        G.glUniform4f(p["uEdge"], Room.RUG_X, Room.RUG_FAR, Room.RUG_NEAR, 0.016f)
-        rect(p, 0f, 1650f, DW, 1130f)
+        if (has("soft")) {
+            p = use("soft")
+            G.glUniform4f(p["uEdge"], Room.RUG_X, Room.RUG_FAR, Room.RUG_NEAR, 0.016f)
+            rect(p, 0f, 1650f, DW, 1130f)
+        }
         p = use("rug")
         G.glUniform4fv(p["uView"], 1, view, 0)
         bind(p, "uCur", 0, curTex); bind(p, "uNext", 1, nextTex); bind(p, "uLampOn", 2, texs["lamp"]!!); bind(p, "uSunOn", 3, texs["sun"]!!); bind(p, "uLut", 4, texs["lut"]!!, G.GL_TEXTURE_3D)
@@ -274,24 +280,10 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glDrawElements(G.GL_TRIANGLES, rugCount, G.GL_UNSIGNED_SHORT, 0)
 
         // what the cat takes from the light: on the wall, on each shelf, on the floor
-        p = use("shadow")
-        bind(p, "uShade", 0, shadeTex)
-        G.glUniformMatrix4fv(p["uSun"], 1, false, sun, 0)
-        G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
-        G.glUniform4fv(p["uBall[0]"], 16, brain.body.balls, 0)
-        G.glUniform1i(p["uBalls"], 16)
-        G.glUniform1f(p["uDark"], l.dark); G.glUniform1f(p["uPen"], l.pen)
-        fun cast(nx: Float, ny: Float, nz: Float, d: Float, a: FloatArray, y: Float, h: Float) {
-            G.glUniform4f(p["uPlane"], nx, ny, nz, d); G.glUniform4f(p["uBox0"], a[0], a[1], a[2], 0f); G.glUniform4f(p["uBox1"], a[3], a[4], a[5], 0f)
-            rect(p, 0f, y, DW, h)
-        }
-        cast(0f, -1f, 0f, -Room.WALL, floatArrayOf(-1f, 5.99f, 0f, 1f, 6.01f, 1.9f), 0f, 1580f)
-        for (s in SHELF) cast(0f, 0f, 1f, s[0], floatArrayOf(s[1], 5.776f, s[0] - 0.01f, s[2], 6f, s[0] + 0.01f), HOR + 960f * (Room.EYE - s[0]) - 4f, 48f)
-        cast(0f, 0f, 1f, 0.004f, floatArrayOf(-1f, 3.4f, -1f, 1f, 6f, 1f), 1540f, 1548f)
+        if (has("shadow")) shadows(l)
+        if (has("cat")) cat(l)
 
-        cat(l)
-
-        if (life > 0.01f) {
+        if (life > 0.01f && has("mote")) {
             G.glDisable(G.GL_DEPTH_TEST)
             G.glBlendFunc(G.GL_ONE, G.GL_ONE)
             p = use("mote")
@@ -302,6 +294,37 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
             G.glBufferData(G.GL_ARRAY_BUFFER, motes.count * 16, fb, G.GL_STREAM_DRAW)
             G.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 4, motes.count)
         }
+    }
+
+    override fun diagnose(): String {
+        val s = StringBuilder()
+        fun say(n: String) { s.append(n).append(' ').append(brightest()).append(" (gl ").append(G.glGetError()).append("), ") }
+        G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0); G.glViewport(0, 0, sw, sh); G.glDisable(G.GL_DEPTH_TEST); G.glDisable(G.GL_BLEND)
+        G.glClearColor(1f, 0f, 0f, 1f); G.glClear(G.GL_COLOR_BUFFER_BIT); say("borrado")
+        val p = use("back")
+        bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D)
+        G.glUniform4f(p["uLight"], 1f, 1f, 0f, 0f); rect(p, 0f, 0f, DW, DH); say("sala")
+        G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
+        val l = light()
+        if (has("shadow")) { shadows(l); say("sombras") }
+        if (has("cat")) { cat(l); say("gato") }
+        return s.toString() + "dia $dayNow"
+    }
+
+    private fun shadows(l: Light) {
+        val p = use("shadow")
+        bind(p, "uShade", 0, shadeTex)
+        G.glUniformMatrix4fv(p["uSun"], 1, false, sun, 0)
+        G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
+        G.glUniform4fv(p["uBall[0]"], 16, brain.body.balls, 0)
+        G.glUniform1f(p["uDark"], l.dark); G.glUniform1f(p["uPen"], l.pen)
+        fun cast(nx: Float, ny: Float, nz: Float, d: Float, a: FloatArray, y: Float, h: Float) {
+            G.glUniform4f(p["uPlane"], nx, ny, nz, d); G.glUniform4f(p["uBox0"], a[0], a[1], a[2], 0f); G.glUniform4f(p["uBox1"], a[3], a[4], a[5], 0f)
+            rect(p, 0f, y, DW, h)
+        }
+        cast(0f, -1f, 0f, -Room.WALL, floatArrayOf(-1f, 5.99f, 0f, 1f, 6.01f, 1.9f), 0f, 1580f)
+        for (s in SHELF) cast(0f, 0f, 1f, s[0], floatArrayOf(s[1], 5.776f, s[0] - 0.01f, s[2], 6f, s[0] + 0.01f), HOR + 960f * (Room.EYE - s[0]) - 4f, 48f)
+        cast(0f, 0f, 1f, 0.004f, floatArrayOf(-1f, 3.4f, -1f, 1f, 6f, 1f), 1540f, 1548f)
     }
 
     private fun shadowMap() {
@@ -333,6 +356,29 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glBindVertexArray(catVao)
         G.glDrawElements(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0)
 
+        if (has("eye")) eyes(l, c)
+
+        G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDepthMask(false)
+        p = use("cat")
+        bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
+        G.glUniform1f(p["uShut"], brain.lidUp); G.glUniform1f(p["uShells"], SHELLS.toFloat())
+        G.glBindVertexArray(catVao)
+        G.glDrawElementsInstanced(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0, SHELLS)
+
+        if (has("hair")) {
+        val h = use("hair")
+        G.glUniform4fv(h["uView"], 1, view, 0)
+        G.glUniform4fv(h["uBone[0]"], 96, brain.body.out, 0)
+        G.glUniform1f(h["uT"], time)
+        val w = 0.55f + 0.30f * dayNow
+        G.glUniform3f(h["uCol"], w, w * 0.94f, w * 0.84f)
+        G.glBindVertexArray(hairVao)
+        G.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 18, hairCount)
+        }
+        G.glDepthMask(true); G.glDisable(G.GL_DEPTH_TEST)
+    }
+
+    private fun eyes(l: Light, c: Coat) {
         val e = use("eye")
         bind(e, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D)
         G.glUniform4fv(e["uView"], 1, view, 0)
@@ -348,22 +394,5 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
             G.glUniform4f(e["uLid"], brain.lidUp, brain.lidLow, s, 0f)
             G.glDrawElements(G.GL_TRIANGLES, ballCount, G.GL_UNSIGNED_SHORT, 0)
         }
-
-        G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDepthMask(false)
-        p = use("cat")
-        bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
-        G.glUniform1f(p["uShut"], brain.lidUp); G.glUniform1f(p["uShells"], SHELLS.toFloat())
-        G.glBindVertexArray(catVao)
-        G.glDrawElementsInstanced(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0, SHELLS)
-
-        val h = use("hair")
-        G.glUniform4fv(h["uView"], 1, view, 0)
-        G.glUniform4fv(h["uBone[0]"], 96, brain.body.out, 0)
-        G.glUniform1f(h["uT"], time)
-        val w = 0.55f + 0.30f * dayNow
-        G.glUniform3f(h["uCol"], w, w * 0.94f, w * 0.84f)
-        G.glBindVertexArray(hairVao)
-        G.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 18, hairCount)
-        G.glDepthMask(true); G.glDisable(G.GL_DEPTH_TEST)
     }
 }

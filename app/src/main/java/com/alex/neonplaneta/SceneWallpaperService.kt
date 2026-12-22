@@ -16,6 +16,9 @@ import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
 import android.view.SurfaceHolder
 import java.util.Calendar
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
 import kotlin.math.max
 
 /** What a touch on a scene means. */
@@ -56,6 +59,23 @@ abstract class SceneWallpaperService : WallpaperService() {
             fun destroy() = super.onDetachedFromWindow()
         }
 
+        /** Opaque 8-bit colour, with depth if the scene wants it; the nearest thing if the phone has no exact match. */
+        private inner class Chooser(val r: SceneRenderer) : GLSurfaceView.EGLConfigChooser {
+            override fun chooseConfig(egl: EGL10, d: EGLDisplay): EGLConfig {
+                fun get(c: EGLConfig, a: Int): Int { val v = IntArray(1); return if (egl.eglGetConfigAttrib(d, c, a, v)) v[0] else 0 }
+                for (depth in if (r.needsDepth) intArrayOf(24, 16, 0) else intArrayOf(0)) {
+                    val want = intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, depth, EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT, EGL10.EGL_RENDERABLE_TYPE, 0x40, EGL10.EGL_NONE)
+                    val list = arrayOfNulls<EGLConfig>(128); val n = IntArray(1)
+                    if (!egl.eglChooseConfig(d, want, list, list.size, n)) continue
+                    val all = list.take(n[0]).filterNotNull().filter { get(it, EGL10.EGL_RED_SIZE) == 8 && get(it, EGL10.EGL_SAMPLES) == 0 }
+                    val c = all.firstOrNull { get(it, EGL10.EGL_ALPHA_SIZE) == 0 } ?: all.firstOrNull() ?: continue
+                    r.eglInfo = "EGL a${get(c, EGL10.EGL_ALPHA_SIZE)} d${get(c, EGL10.EGL_DEPTH_SIZE)} s${get(c, EGL10.EGL_STENCIL_SIZE)}"
+                    return c
+                }
+                throw IllegalArgumentException("sin configuración EGL")
+            }
+        }
+
         private val ctx: Context get() = this@SceneWallpaperService
         private val main = Handler(Looper.getMainLooper())
         private val thread = HandlerThread("${prefix}widgets").apply { start() }
@@ -89,6 +109,7 @@ abstract class SceneWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            BuildInfo.watch(ctx)
             Ink.init(ctx)
             music = MusicTracker(ctx)
             bands = AudioBands(ctx)
@@ -103,7 +124,7 @@ abstract class SceneWallpaperService : WallpaperService() {
             applyPrefs(renderer, prefs)
             glView = EngineGLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(3)
-                setEGLConfigChooser(renderer.needsDepth)
+                setEGLConfigChooser(Chooser(renderer))
                 preserveEGLContextOnPause = true
                 setRenderer(renderer)
                 renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY

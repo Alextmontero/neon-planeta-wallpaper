@@ -8,6 +8,10 @@ import android.graphics.Color
 import android.opengl.GLES30 as G
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import android.os.Build
+import android.os.SystemClock
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -30,7 +34,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
         operator fun get(n: String) = u.getOrPut(n) { G.glGetUniformLocation(id, n) }
     }
 
-    companion object { const val DW = 1440f; const val DH = 3088f; private const val TAG = "SceneRenderer" }
+    companion object { const val DW = 1440f; const val DH = 3088f; private const val TAG = "SceneRenderer"; private const val HEAD = "Este fondo no se puede dibujar en este móvil. Haz una captura de esta pantalla." }
 
     // ---- set by the engine
     /** Movement when nobody touches anything. */
@@ -63,6 +67,14 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     protected abstract fun still(): Boolean
     /** A touch on the scene itself, on the GL thread. */
     protected open fun touched(x: Float, y: Float) {}
+
+    /** What went wrong on this phone, for the settings screen and for the wallpaper itself. */
+    private val trouble = StringBuilder()
+    private var frames = 0; private var dark = false
+    private var oopsTex = 0; private var oopsProg = 0
+    /** True for a scene that is never black everywhere: then a black picture means that something failed. */
+    protected open val neverBlack = false
+    @Volatile var eglInfo = ""
 
     private val progs = HashMap<String, Prog>()
     protected val texs = HashMap<String, Int>()
@@ -145,8 +157,9 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         ready = false
-        progs.clear(); texs.clear()
-        lastNs = 0L
+        progs.clear(); texs.clear(); trouble.setLength(0)
+        lastNs = 0L; frames = 0; oopsTex = 0; oopsProg = 0
+        val t0 = SystemClock.uptimeMillis()
         try {
             val q = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
             val a = IntArray(1)
@@ -165,10 +178,14 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
             setup()
             ready = true
             fresh = true
-        } catch (e: Exception) {
-            Log.e(TAG, "$dir setup failed", e)
+        } catch (e: Throwable) {
+            fail("preparar", e)
         }
-        Log.i(TAG, "$dir ready=$ready err=${G.glGetError()} ${G.glGetString(G.GL_RENDERER)}")
+        val err = G.glGetError()
+        if (err != 0) note("error GL $err al preparar")
+        Log.i(TAG, "$dir ready=$ready err=$err ${G.glGetString(G.GL_RENDERER)}")
+        setupMs = SystemClock.uptimeMillis() - t0
+        report()
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -180,8 +197,76 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
         view[2] = 2f * ox / sw - 1f; view[3] = 1f - 2f * oy / sh
     }
 
+    private var setupMs = 0L
+
+    protected fun note(s: String) { Log.w(TAG, "$dir: $s"); if (trouble.length < 3000) trouble.append("- ").append(s.trim().take(700)).append('\n') }
+
+    private fun fail(where: String, e: Throwable) {
+        Log.e(TAG, "$dir failed: $where", e)
+        note("$where: ${e.message ?: e}" + (e.stackTrace.firstOrNull { it.className.startsWith("com.alex") }?.let { " (${it.fileName}:${it.lineNumber})" } ?: ""))
+        ready = false
+        if (switching) { switching = false; askSwitch = false; askFinish = false; onSwitched?.invoke() }
+        report()
+    }
+
+    private fun report() {
+        val s = "Fondo: $dir, app ${BuildInfo.version(ctx)}\nMóvil: ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\nGráfica: ${G.glGetString(G.GL_RENDERER)}\n${G.glGetString(G.GL_VERSION)}\n$eglInfo ${sw}x$sh, preparado en $setupMs ms, ${if (ready) "funciona" else "NO funciona"}\n" +
+            (if (trouble.isEmpty()) "Sin fallos" else trouble.toString())
+        Prefs.of(ctx).edit().putString("report_$dir", s).apply()
+    }
+
+    /** The wallpaper cannot be drawn: at least it tells why. */
+    private fun oops() {
+        G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0)
+        G.glViewport(0, 0, sw, sh)
+        G.glDisable(G.GL_DEPTH_TEST); G.glDisable(G.GL_BLEND)
+        G.glClearColor(0.16f, 0.09f, 0.07f, 1f); G.glClear(G.GL_COLOR_BUFFER_BIT)
+        try {
+            if (oopsProg == 0) {
+                fun sh(type: Int, src: String): Int { val s = G.glCreateShader(type); G.glShaderSource(s, src); G.glCompileShader(s); return s }
+                oopsProg = G.glCreateProgram()
+                G.glAttachShader(oopsProg, sh(G.GL_VERTEX_SHADER, "attribute vec2 aP; varying vec2 vQ; void main(){ vQ = aP; gl_Position = vec4(aP.x*2.0 - 1.0, 1.0 - aP.y*2.0, 0.0, 1.0); }"))
+                G.glAttachShader(oopsProg, sh(G.GL_FRAGMENT_SHADER, "precision mediump float; varying vec2 vQ; uniform sampler2D uT; void main(){ gl_FragColor = texture2D(uT, vQ); }"))
+                G.glBindAttribLocation(oopsProg, 0, "aP")
+                G.glLinkProgram(oopsProg)
+            }
+            if (oopsTex == 0) {
+                val b = Bitmap.createBitmap(720, 1544, Bitmap.Config.ARGB_8888); b.eraseColor(0xFF2A1712.toInt())
+                val c = Canvas(b)
+                val big = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFD9A0.toInt(); textSize = 40f }
+                val small = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 23f }
+                c.translate(48f, 300f)
+                val h = StaticLayout.Builder.obtain(HEAD, 0, HEAD.length, big, 624).build(); h.draw(c); c.translate(0f, h.height + 30f)
+                val s = Prefs.of(ctx).getString("report_$dir", "") + ""
+                StaticLayout.Builder.obtain(s, 0, s.length, small, 624).build().draw(c)
+                oopsTex = newTex(mip = false)
+                GLUtils.texImage2D(G.GL_TEXTURE_2D, 0, b, 0)
+            }
+            G.glUseProgram(oopsProg)
+            G.glActiveTexture(G.GL_TEXTURE0); G.glBindTexture(G.GL_TEXTURE_2D, oopsTex)
+            G.glUniform1i(G.glGetUniformLocation(oopsProg, "uT"), 0)
+            G.glBindVertexArray(vao); G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (e: Throwable) { Log.e(TAG, "oops", e) }
+    }
+
+    /** Looks at the picture just drawn, in a few places. */
+    protected fun brightest(): Int {
+        val px = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()); var top = 0
+        for (i in 1..4) for (j in 1..7) {
+            G.glReadPixels(sw * i / 5, sh * j / 8, 1, 1, G.GL_RGBA, G.GL_UNSIGNED_BYTE, px)
+            for (k in 0..2) top = max(top, px.get(k).toInt() and 255)
+        }
+        return top
+    }
+    /** Draws the scene piece by piece and tells how bright each one comes out. */
+    protected open fun diagnose(): String = ""
+
     override fun onDrawFrame(gl: GL10?) {
-        if (!ready) { G.glClearColor(0.1f, 0.07f, 0.05f, 1f); G.glClear(G.GL_COLOR_BUFFER_BIT); return }
+        if (ready) try { frame() } catch (e: Throwable) { fail("dibujar", e) }
+        if (!ready) { idle = true; oops() }
+    }
+
+    private fun frame() {
         val now = frameNs
         val dt = if (lastNs == 0L || now <= lastNs) 1f / 60f else ((now - lastNs) / 1e9f).coerceAtMost(0.05f)
         lastNs = now
@@ -194,7 +279,14 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0)
         G.glViewport(0, 0, sw, sh)
         draw()
-        if (fresh) { fresh = false; Log.i(TAG, "$dir first frame ${sw}x$sh err=${G.glGetError()}") }
+        if (frames < 12) {
+            frames++
+            val err = G.glGetError()
+            if (err != 0 && frames < 4) note("error GL $err al dibujar")
+            if (fresh) { fresh = false; Log.i(TAG, "$dir first frame ${sw}x$sh err=$err") }
+            if (frames == 3) { dark = neverBlack && brightest() < 6; report() }
+            if (frames == 12 && dark && brightest() < 6) { note("la imagen sale negra: " + diagnose()); ready = false; report() }
+        }
     }
 
     // ================================================================= tools
@@ -226,6 +318,10 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
         if (ok[0] == 0) throw IllegalStateException("$key: ${G.glGetProgramInfoLog(p)}")
         progs[key] = Prog(p)
     }
+
+    /** A program that the scene can live without. */
+    protected fun tryProg(key: String, vert: String, frag: String): Boolean = try { prog(key, vert, frag); true } catch (e: IllegalStateException) { note(e.message ?: key); false }
+    protected fun has(n: String) = progs.containsKey(n)
 
     protected fun use(n: String): Prog { val p = progs[n]!!; G.glUseProgram(p.id); return p }
 
@@ -330,6 +426,23 @@ class Motes(private val n: Int, seed: Int = 7) {
             val y = (m[1] + kotlin.math.sin(t * 0.09f * v + m[4]) * 90f - t * 3.2f * v).mod(2140f) - 20f
             val k = 0.5f + 0.5f * kotlin.math.sin(t * 0.37f * v + m[4])
             fb.put(x).put(y).put(m[2]).put(0.35f + 0.65f * k * k)
+        }
+    }
+}
+
+/** Version of the app and the last crash, for reports. */
+object BuildInfo {
+    fun version(ctx: Context): String = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }
+
+    private var watching = false
+    /** Keeps the reason of a crash, so that the settings can show it. */
+    fun watch(ctx: Context) {
+        if (watching) return
+        watching = true
+        val app = ctx.applicationContext; val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { Prefs.of(app).edit().putString("report_crash", "Cierre inesperado (app ${version(app)}, ${t.name}):\n" + Log.getStackTraceString(e).take(2500)).commit() } catch (_: Throwable) {}
+            before?.uncaughtException(t, e)
         }
     }
 }

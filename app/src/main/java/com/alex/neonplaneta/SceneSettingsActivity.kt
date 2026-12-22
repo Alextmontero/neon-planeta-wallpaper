@@ -93,6 +93,13 @@ abstract class SceneSettingsActivity : Activity() {
         col.addView(button("Abrir permisos y ciudad") {
             startActivity(Intent(this, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_FROM_GALLERY, true))
         })
+        col.addView(header("Informe técnico"))
+        val rep = listOf(prefs.getString("report_" + prefix.trimEnd('_'), null), prefs.getString("report_crash", null)).filterNotNull().joinToString("\n\n").ifEmpty { "Todavía no hay datos: abre antes la vista previa del fondo." }
+        col.addView(note("Si el fondo se ve mal, copia esto y pásaselo a Claude."))
+        col.addView(text(rep, 12f, theme.soft).apply { setTextIsSelectable(true) })
+        col.addView(button("Copiar informe") {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("informe", rep))
+        })
         setContentView(ScrollView(this).apply { setBackgroundColor(theme.paper); addView(col) })
     }
 
