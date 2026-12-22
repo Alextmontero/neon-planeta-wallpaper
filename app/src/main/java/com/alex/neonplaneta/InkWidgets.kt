@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -23,6 +24,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -30,17 +32,17 @@ import kotlin.random.Random
 
 /**
  * Widgets of the "Tinta y bambú" wallpaper, painted in sepia ink on a transparent 700x780 layer
- * that the scene lays into the pond (multiply blend, perspective, ripples).
+ * that floats on the pond. Nothing is smaller than 40 px here (about 2.3 mm on the phone).
  */
 object Ink {
-    const val INK = 0xFF15100C.toInt()
-    const val SOFT = 0xFF3A3029.toInt()
-    const val GREY = 0xFF5E5348.toInt()
-    const val FAINT = 0x6015100C
-    const val RED = 0xFFA8281E.toInt()
+    const val INK = 0xFF120D09.toInt()
+    const val SOFT = 0xFF2F2620.toInt()
+    const val GREY = 0xFF4D433A.toInt()
+    const val FAINT = 0x57120D09
+    const val RED = 0xFFA5231A.toInt()
     const val W = 700f
     const val H = 780f
-    const val CX = 340f
+    const val CX = 350f
     val ES = Locale("es", "ES")
 
     lateinit var bold: Typeface
@@ -67,6 +69,13 @@ object Ink {
 
     fun fit(s: String, p: TextPaint, w: Float) = TextUtils.ellipsize(s, p, w, TextUtils.TruncateAt.END).toString()
 
+    /** Like [fit], but a long text first gets a little smaller (down to [least]) before losing its end. */
+    fun shrink(s: String, p: TextPaint, w: Float, least: Float): String {
+        val m = p.measureText(s)
+        if (m > w) p.textSize = max(least, p.textSize * w / m * 0.995f)
+        return fit(s, p, w)
+    }
+
     fun hm(ctx: Context, ms: Long): String =
         SimpleDateFormat(if (DateFormat.is24HourFormat(ctx)) "H:mm" else "h:mm a", ES).format(Date(ms))
 
@@ -85,9 +94,18 @@ object Ink {
         c.drawLine(x0 + (mx - x0) * 0.4f, y0 + (my - y0) * 0.4f, x1 - (x1 - mx) * 0.4f, y1 - (y1 - my) * 0.4f, p)
     }
 
+    /** [s] in one or two lines no wider than [w], cut between words. */
+    fun lines(s: String, p: TextPaint, w: Float, max: Int): List<String> {
+        if (max < 2 || p.measureText(s) <= w) return listOf(fit(s, p, w))
+        var cut = 0
+        for (i in s.indices) if (s[i] == ' ' && p.measureText(s, 0, i) <= w) cut = i
+        if (cut == 0) return listOf(fit(s, p, w))
+        return listOf(s.substring(0, cut), fit(s.substring(cut + 1), p, w))
+    }
+
     fun message(c: Canvas, title: String, sub: String) {
-        c.drawText(title, CX, 360f, text(bold, 58f))
-        c.drawText(sub, CX, 425f, text(italic, 40f, SOFT))
+        c.drawText(title, CX, 370f, text(bold, 66f))
+        c.drawText(sub, CX, 438f, text(italic, 46f, SOFT))
     }
 
     /** Weather in ink: red sun, brush clouds, slanted rain. */
@@ -132,13 +150,19 @@ object InkArt {
         val px = IntArray(size * size)
         b.getPixels(px, 0, size, 0, 0, size, size)
         val rnd = Random(5)
-        val jit = FloatArray(16 * 4) { rnd.nextFloat() * 14f }   // edge jitter along the four sides
+        val jit = FloatArray(16 * 4) { rnd.nextFloat() * 7f }   // hand-cut edge along the four sides
         fun edgeJit(t: Float, side: Int): Float {
-            val f = t * 15f
-            val i = f.toInt().coerceIn(0, 14)
-            val k = f - i
+            val f = t * 6f
+            val i = f.toInt().coerceIn(0, 5)
+            val k = (f - i).let { it * it * (3 - 2 * it) }
             return jit[side * 16 + i] * (1 - k) + jit[side * 16 + i + 1] * k
         }
+        // stretched so that a pale or a dark cover still reads as black on paper
+        val hist = IntArray(256)
+        for (c in px) hist[(0.3f * ((c shr 16) and 0xFF) + 0.59f * ((c shr 8) and 0xFF) + 0.11f * (c and 0xFF)).toInt().coerceIn(0, 255)]++
+        fun level(share: Float): Float { var n = 0; for (i in 0..255) { n += hist[i]; if (n >= share * px.size) return i.toFloat() }; return 255f }
+        val lo = min(level(0.04f), 90f)
+        val hi = max(level(0.96f), lo + 90f)
         val ink = Ink.INK
         val red = Ink.RED
         for (y in 0 until size) for (x in 0 until size) {
@@ -148,7 +172,7 @@ object InkArt {
             val bl = c and 0xFF
             val lum = 0.3f * r + 0.59f * g + 0.11f * bl
             val redness = ((r - bl) / 120f).coerceIn(0f, 1f) * (lum / 140f).coerceIn(0f, 1f)
-            val amt = ((1 - lum / 230f).coerceIn(0f, 1f)).let { Math.pow(it.toDouble(), 0.8).toFloat() }
+            val amt = ((1 - (lum - lo) / (hi - lo)).coerceIn(0f, 1f)).let { Math.pow(it.toDouble(), 0.8).toFloat() }
             val tx = x / size.toFloat()
             val ty = y / size.toFloat()
             val keep = min(min(((x - edgeJit(ty, 0)) / 4f), ((size - 1 - x - edgeJit(ty, 1)) / 4f)),
@@ -194,42 +218,41 @@ class InkMusic(private val ctx: Context, private val music: MusicTracker) : InkW
         }
         if (s.art !== artSrc) {
             artSrc = s.art
-            artInk = s.art?.let { try { InkArt.convert(it, 220) } catch (_: Exception) { null } }
+            artInk = s.art?.let { try { InkArt.convert(it, 240) } catch (_: Exception) { null } }
         }
         val art = artInk
-        if (art != null) c.drawBitmap(art, cx - 110f, 50f, null)
+        if (art != null) c.drawBitmap(art, cx - 120f, 36f, null)
         else c.drawCircle(cx, 160f, 95f, Ink.line(Ink.INK, 10f))
 
-        val title = Ink.text(Ink.bold, 64f)
-        c.drawText(Ink.fit(s.title.ifEmpty { "Sin título" }, title, 620f), cx, 365f, title)
-        val artist = Ink.text(Ink.italic, 46f, Ink.SOFT)
-        c.drawText(Ink.fit(s.artist, artist, 600f), cx, 425f, artist)
+        val title = Ink.text(Ink.bold, 72f)
+        c.drawText(Ink.shrink(s.title.ifEmpty { "Sin título" }, title, 660f, 52f), cx, 358f, title)
+        val artist = Ink.text(Ink.italic, 50f, Ink.SOFT)
+        c.drawText(Ink.shrink(s.artist, artist, 620f, 42f), cx, 420f, artist)
 
-        val y = 488f
+        val y = 484f
         val frac = if (s.durationMs > 0) (music.positionMs().toFloat() / s.durationMs).coerceIn(0f, 1f) else 0f
-        c.drawLine(cx - 250f, y, cx + 250f, y, Ink.line(Ink.FAINT, 4f))
-        val x = cx - 250f + 500f * frac
-        c.drawLine(cx - 250f, y, x, y, Ink.line(Ink.RED, 9f))
-        c.drawCircle(x, y, 13f, Ink.fill(Ink.RED))
-        val t = Ink.text(Ink.regular, 34f, Ink.SOFT, Paint.Align.LEFT)
-        c.drawText(mmss(music.positionMs()), cx - 250f, y + 50f, t)
-        if (s.durationMs > 0) c.drawText(mmss(s.durationMs), cx + 250f, y + 50f, Ink.text(Ink.regular, 34f, Ink.SOFT, Paint.Align.RIGHT))
+        c.drawLine(cx - 270f, y, cx + 270f, y, Ink.line(Ink.FAINT, 5f))
+        val x = cx - 270f + 540f * frac
+        c.drawLine(cx - 270f, y, x, y, Ink.line(Ink.RED, 10f))
+        c.drawCircle(x, y, 14f, Ink.fill(Ink.RED))
+        c.drawText(mmss(music.positionMs()), cx - 270f, y + 54f, Ink.text(Ink.regular, 42f, Ink.SOFT, Paint.Align.LEFT))
+        if (s.durationMs > 0) c.drawText(mmss(s.durationMs), cx + 270f, y + 54f, Ink.text(Ink.regular, 42f, Ink.SOFT, Paint.Align.RIGHT))
 
         val cy = CTRL_Y
         val f = Ink.fill(Ink.INK)
         for (sgn in intArrayOf(-1, 1)) {
-            for (o in intArrayOf(0, 30)) {
-                val bx = cx + sgn * (150f + o) - sgn * 15f
+            for (o in intArrayOf(0, 32)) {
+                val bx = cx + sgn * (168f + o) - sgn * 15f
                 val p = Path().apply {
-                    moveTo(bx + sgn * 16f, cy); lineTo(bx - sgn * 16f, cy - 26f); lineTo(bx - sgn * 16f, cy + 26f); close()
+                    moveTo(bx + sgn * 18f, cy); lineTo(bx - sgn * 18f, cy - 29f); lineTo(bx - sgn * 18f, cy + 29f); close()
                 }
                 c.drawPath(p, f)
             }
         }
-        c.drawCircle(cx, cy, 56f, Ink.line(Ink.INK, 7f))
+        c.drawCircle(cx, cy, 62f, Ink.line(Ink.INK, 8f))
         if (s.playing) {
-            c.drawRect(cx - 17f, cy - 24f, cx - 7f, cy + 24f, f)
-            c.drawRect(cx + 7f, cy - 24f, cx + 17f, cy + 24f, f)
+            c.drawRect(cx - 19f, cy - 26f, cx - 7f, cy + 26f, f)
+            c.drawRect(cx + 7f, cy - 26f, cx + 19f, cy + 26f, f)
         } else {
             val p = Path().apply { moveTo(cx - 14f, cy - 24f); lineTo(cx + 24f, cy); lineTo(cx - 14f, cy + 24f); close() }
             c.drawPath(p, f)
@@ -255,7 +278,7 @@ class InkMusic(private val ctx: Context, private val music: MusicTracker) : InkW
         return "%d:%02d".format(s / 60, s % 60)
     }
 
-    companion object { const val CTRL_Y = 640f }
+    companion object { const val CTRL_Y = 652f }
 }
 
 // ===================================================================== Reloj y tiempo
@@ -267,15 +290,15 @@ class InkWeather(private val ctx: Context, private val src: WeatherSource) : Ink
     override fun draw(c: Canvas) {
         val now = Calendar.getInstance()
         val clock = SimpleDateFormat(if (DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm", Ink.ES).format(now.time)
-        c.drawText(clock, Ink.CX, 175f, Ink.text(Ink.bold, 150f))
-        c.drawText(SimpleDateFormat("EEEE, d 'de' MMMM", Ink.ES).format(now.time), Ink.CX, 240f, Ink.text(Ink.italic, 44f, Ink.SOFT))
-        Ink.brush(c, Ink.CX - 200f, 290f, Ink.CX + 200f, 290f, 3f, Ink.FAINT)
+        c.drawText(clock, Ink.CX, 160f, Ink.text(Ink.bold, 176f))
+        c.drawText(SimpleDateFormat("EEEE, d 'de' MMMM", Ink.ES).format(now.time), Ink.CX, 228f, Ink.text(Ink.italic, 50f, Ink.SOFT))
+        Ink.brush(c, Ink.CX - 220f, 272f, Ink.CX + 220f, 272f, 4f, Ink.FAINT)
 
         val place = Prefs.place(ctx)
         val raw = src.raw
         if (place == null || raw == null) {
-            c.drawText(if (place == null) "Elige tu ciudad" else "Cargando el tiempo…", Ink.CX, 420f, Ink.text(Ink.bold, 50f))
-            c.drawText(if (place == null) "en los ajustes del fondo" else place.name, Ink.CX, 480f, Ink.text(Ink.italic, 38f, Ink.SOFT))
+            c.drawText(if (place == null) "Elige tu ciudad" else "Cargando el tiempo…", Ink.CX, 420f, Ink.text(Ink.bold, 60f))
+            c.drawText(if (place == null) "en los ajustes del fondo" else place.name, Ink.CX, 484f, Ink.text(Ink.italic, 46f, Ink.SOFT))
             return
         }
         try {
@@ -283,10 +306,10 @@ class InkWeather(private val ctx: Context, private val src: WeatherSource) : Ink
             val code = cur.getInt("weather_code")
             val day = cur.optInt("is_day", 1) == 1
             val temp = "${cur.getDouble("temperature_2m").roundToInt()}°"
-            c.drawText(temp, Ink.CX + 20f, 440f, Ink.text(Ink.bold, 120f, Ink.INK, Paint.Align.RIGHT))
-            Ink.weatherIcon(c, code, day, Ink.CX + 140f, 385f, 80f)
-            val sub = Ink.text(Ink.italic, 42f, Ink.SOFT)
-            c.drawText(Ink.fit("${Icons.describe(code)} · ${place.name}", sub, 620f), Ink.CX, 505f, sub)
+            c.drawText(temp, Ink.CX + 10f, 420f, Ink.text(Ink.bold, 136f, Ink.INK, Paint.Align.RIGHT))
+            Ink.weatherIcon(c, code, day, Ink.CX + 140f, 368f, 86f)
+            val sub = Ink.text(Ink.italic, 50f, Ink.SOFT)
+            c.drawText(Ink.fit("${Icons.describe(code)} · ${place.name}", sub, 660f), Ink.CX, 492f, sub)
 
             val hourly = raw.getJSONObject("hourly")
             val times = hourly.getJSONArray("time")
@@ -300,19 +323,19 @@ class InkWeather(private val ctx: Context, private val src: WeatherSource) : Ink
             for (i in 0 until times.length()) if (times.getString(i).startsWith(today)) {
                 lo = min(lo, temps.getDouble(i)); hi = max(hi, temps.getDouble(i))
             }
-            if (hi > lo) c.drawText("máx ${hi.roundToInt()}°  ·  mín ${lo.roundToInt()}°", Ink.CX, 555f, Ink.text(Ink.regular, 36f, Ink.GREY))
+            if (hi > lo) c.drawText("máx ${hi.roundToInt()}°  ·  mín ${lo.roundToInt()}°", Ink.CX, 550f, Ink.text(Ink.regular, 44f, Ink.SOFT))
             val slots = ArrayList<Int>()
             var i = i0 + 1
             while (i < times.length() && slots.size < 4) {
                 if (times.getString(i).substring(11, 13).toInt() % 3 == 0) { slots.add(i); i += 3 } else i++
             }
             slots.forEachIndexed { k, idx ->
-                val x = Ink.CX - 225f + k * 150f
-                c.drawText(times.getString(idx).substring(11, 13) + " h", x, 640f, Ink.text(Ink.regular, 36f, Ink.GREY))
-                c.drawText("${temps.getDouble(idx).roundToInt()}°", x, 700f, Ink.text(Ink.bold, 54f))
+                val x = Ink.CX - 240f + k * 160f
+                c.drawText(times.getString(idx).substring(11, 13) + " h", x, 636f, Ink.text(Ink.regular, 42f, Ink.GREY))
+                c.drawText("${temps.getDouble(idx).roundToInt()}°", x, 700f, Ink.text(Ink.bold, 62f))
             }
         } catch (_: Exception) {
-            c.drawText("Sin datos del tiempo", Ink.CX, 440f, Ink.text(Ink.italic, 44f, Ink.SOFT))
+            c.drawText("Sin datos del tiempo", Ink.CX, 440f, Ink.text(Ink.italic, 48f, Ink.SOFT))
         }
     }
 }
@@ -333,30 +356,38 @@ class InkAgenda(private val ctx: Context, private val src: AgendaSource) : InkWi
 
     override fun draw(c: Canvas) {
         val now = System.currentTimeMillis()
-        c.drawText("Hoy", 70f, 110f, Ink.text(Ink.bold, 64f, Ink.INK, Paint.Align.LEFT))
-        c.drawText(SimpleDateFormat("EEEE d", Ink.ES).format(Date(now)), 630f, 108f, Ink.text(Ink.italic, 42f, Ink.SOFT, Paint.Align.RIGHT))
-        Ink.brush(c, 70f, 140f, 630f, 140f, 3f, Ink.FAINT)
+        c.drawText("Hoy", L, 104f, Ink.text(Ink.bold, 76f, Ink.INK, Paint.Align.LEFT))
+        c.drawText(SimpleDateFormat("EEEE d", Ink.ES).format(Date(now)), R, 102f, Ink.text(Ink.italic, 48f, Ink.SOFT, Paint.Align.RIGHT))
+        Ink.brush(c, L, 140f, R, 140f, 4f, Ink.FAINT)
         if (!src.hasPermission()) {
             Ink.message(c, "Sin calendario", "Permítelo en los ajustes del fondo")
             return
         }
         val evs = src.today.filter { it.end > now || it.allDay }.take(5)
-        if (evs.isEmpty()) {
-            c.drawText("Nada más por hoy", Ink.CX, 330f, Ink.text(Ink.italic, 50f, Ink.SOFT))
-        }
-        val title = Ink.text(Ink.regular, 44f)
+        if (evs.isEmpty()) c.drawText("Nada más por hoy", Ink.CX, 340f, Ink.text(Ink.italic, 56f, Ink.SOFT))
+        val tp = Ink.text(Ink.regular, 52f, Ink.INK, Paint.Align.LEFT)
+        var spare = 6 - evs.size                     // room for that many second lines
+        var y = 226f
         evs.forEachIndexed { i, e ->
-            val y = 220f + i * 88f
-            val next = i == 0 && !e.allDay
-            if (next) c.drawLine(52f, y - 36f, 52f, y + 6f, Ink.line(Ink.RED, 9f))
-            c.drawText(if (e.allDay) "todo el día" else Ink.hm(ctx, e.begin), 70f, y, Ink.text(Ink.regular, 34f, Ink.GREY, Paint.Align.LEFT))
-            c.drawText(Ink.fit(e.title, title, 410f), 230f, y, title)
+            val hp = Ink.text(Ink.bold, 46f, if (i == 0) Ink.RED else Ink.SOFT, Paint.Align.LEFT)
+            val hour = if (e.allDay) "Hoy" else Ink.hm(ctx, e.begin)
+            c.drawText(hour, L, y, hp)
+            val x = max(L + 146f, L + hp.measureText(hour) + 24f)       // the title starts after the hour, whatever its width
+            tp.textSize = 52f
+            if (tp.measureText(e.title) > R - x) tp.textSize = 46f
+            val title = Ink.lines(e.title, tp, R - x, if (spare > 0) 2 else 1)
+            title.forEachIndexed { k, l -> c.drawText(l, x, y + k * 54f, tp) }
+            if (i == 0) c.drawLine(L - 20f, y - 40f, L - 20f, y + 8f + (title.size - 1) * 54f, Ink.line(Ink.RED, 10f))
+            if (title.size > 1) { spare--; y += 54f }
+            y += 86f
         }
         src.tomorrow?.let {
-            val t = Ink.text(Ink.italic, 38f, Ink.SOFT)
-            c.drawText(Ink.fit("Mañana · ${if (it.allDay) "todo el día" else Ink.hm(ctx, it.begin)}  ${it.title}", t, 600f), Ink.CX, 720f, t)
+            val t = Ink.text(Ink.italic, 44f, Ink.SOFT)
+            c.drawText(Ink.fit("Mañana · ${if (it.allDay) "" else Ink.hm(ctx, it.begin) + "  "}${it.title}", t, 640f), Ink.CX, 724f, t)
         }
     }
+
+    private companion object { const val L = 50f; const val R = 660f }
 }
 
 // ===================================================================== Recordatorios
@@ -366,24 +397,23 @@ class InkReminders(private val ctx: Context) : InkWidget(Prefs.P_REMIND) {
 
     override fun draw(c: Canvas) {
         val list = ReminderStore.all(ctx)
-        c.drawText("Pendiente", 70f, 110f, Ink.text(Ink.bold, 64f, Ink.INK, Paint.Align.LEFT))
-        c.drawText(if (list.isEmpty()) "todo hecho" else "${list.size}", 630f, 108f, Ink.text(Ink.italic, 42f, Ink.SOFT, Paint.Align.RIGHT))
-        Ink.brush(c, 70f, 140f, 630f, 140f, 3f, Ink.FAINT)
-        if (list.isEmpty()) c.drawText("Nada por hacer", Ink.CX, 330f, Ink.text(Ink.italic, 50f, Ink.SOFT))
-        val now = System.currentTimeMillis()
+        c.drawText("Pendiente", 40f, 104f, Ink.text(Ink.bold, 76f, Ink.INK, Paint.Align.LEFT))
+        c.drawText(if (list.isEmpty()) "todo hecho" else "${list.size}", 660f, 102f, Ink.text(Ink.italic, 48f, Ink.SOFT, Paint.Align.RIGHT))
+        Ink.brush(c, 40f, 140f, 660f, 140f, 4f, Ink.FAINT)
+        if (list.isEmpty()) c.drawText("Nada por hacer", Ink.CX, 340f, Ink.text(Ink.italic, 56f, Ink.SOFT))
         val endOfDay = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59) }.timeInMillis
-        val tp = Ink.text(Ink.regular, 44f, Ink.INK, Paint.Align.LEFT)
+        val tp = Ink.text(Ink.regular, 50f, Ink.INK, Paint.Align.LEFT)
         list.take(ROWS).forEachIndexed { i, r ->
-            val y = ROW_Y + i * ROW_H
-            c.drawRect(RectF(70f, y - 34f, 108f, y + 4f), Ink.line(Ink.INK, 5f))
-            val hot = r.due in 1..endOfDay
-            val wp = Ink.text(Ink.regular, 32f, if (hot || r.due in 1..now) Ink.RED else Ink.GREY, Paint.Align.RIGHT)
-            val label = ReminderStore.whenText(ctx, r.due)
-            c.drawText(label, 630f, y, wp)
-            c.drawText(Ink.fit(r.text, tp, 630f - wp.measureText(label) - 40f - 135f), 135f, y, tp)
+            val mid = ROW_Y + i * ROW_H
+            c.drawRect(RectF(42f, mid - 23f, 88f, mid + 23f), Ink.line(Ink.INK, 6f))
+            val dated = r.due > 0L
+            tp.textSize = 50f
+            c.drawText(Ink.shrink(r.text, tp, 660f - 116f, 43f), 116f, mid + if (dated) -2f else 16f, tp)
+            if (dated) c.drawText(ReminderStore.whenText(ctx, r.due), 116f, mid + 42f,
+                Ink.text(Ink.italic, 42f, if (r.due <= endOfDay) Ink.RED else Ink.SOFT, Paint.Align.LEFT))
         }
-        Ink.brush(c, 120f, ADD_Y - 60f, 580f, ADD_Y - 60f, 3f, Ink.FAINT)
-        c.drawText("+  Añadir recordatorio", Ink.CX, ADD_Y, Ink.text(Ink.italic, 44f, Ink.SOFT))
+        Ink.brush(c, 120f, ADD_Y - 62f, 580f, ADD_Y - 62f, 4f, Ink.FAINT)
+        c.drawText("+  Añadir recordatorio", Ink.CX, ADD_Y, Ink.text(Ink.italic, 50f, Ink.INK))
     }
 
     override fun onTap(ctx: Context, x: Float, y: Float): Boolean {
@@ -393,7 +423,7 @@ class InkReminders(private val ctx: Context) : InkWidget(Prefs.P_REMIND) {
             return true
         }
         val list = ReminderStore.all(ctx)
-        val i = ((y - (ROW_Y - 60f)) / ROW_H).toInt()
+        val i = floor((y - (ROW_Y - ROW_H / 2f)) / ROW_H).toInt()
         if (x < 150f && i in 0 until min(ROWS, list.size)) {
             ReminderStore.complete(ctx, list[i].id)
             return true
@@ -402,10 +432,10 @@ class InkReminders(private val ctx: Context) : InkWidget(Prefs.P_REMIND) {
     }
 
     companion object {
-        const val ROWS = 5
-        const val ROW_Y = 220f
-        const val ROW_H = 86f
-        const val ADD_Y = 715f
+        const val ROWS = 4
+        const val ROW_Y = 212f
+        const val ROW_H = 116f
+        const val ADD_Y = 728f
     }
 }
 
@@ -417,31 +447,31 @@ class InkScreen(private val ctx: Context, private val src: ScreenTimeSource) : I
     override fun onShown() = src.invalidate()
 
     override fun draw(c: Canvas) {
-        c.drawText("Tiempo de pantalla hoy", Ink.CX, 80f, Ink.text(Ink.italic, 42f, Ink.SOFT))
+        c.drawText("Tiempo de pantalla hoy", Ink.CX, 62f, Ink.text(Ink.italic, 48f, Ink.SOFT))
         if (!src.hasPermission()) {
             Ink.message(c, "Sin acceso al uso", "Permítelo en los ajustes del fondo")
             return
         }
-        c.drawText(Ink.dur(src.todayMs), Ink.CX, 200f, Ink.text(Ink.bold, 100f))
+        c.drawText(Ink.dur(src.todayMs), Ink.CX, 176f, Ink.text(Ink.bold, 116f))
         val avg = src.weekAvgMs
         val sub = if (avg > 0) {
             val pct = ((src.todayMs - avg) * 100 / avg).toInt()
-            "Media semanal ${Ink.dur(avg)} · ${if (pct >= 0) "+" else "−"}${abs(pct)} %"
+            "Media ${Ink.dur(avg)} · ${if (pct >= 0) "+" else "−"}${abs(pct)} %"
         } else "Media semanal: calculando…"
-        c.drawText(sub, Ink.CX, 260f, Ink.text(Ink.regular, 36f, Ink.GREY))
+        c.drawText(sub, Ink.CX, 240f, Ink.text(Ink.regular, 46f, Ink.SOFT))
         val apps = src.top.take(4)
         val maxMs = apps.firstOrNull()?.ms?.coerceAtLeast(1L) ?: 1L
-        val lp = Ink.text(Ink.regular, 42f, Ink.INK, Paint.Align.LEFT)
+        val lp = Ink.text(Ink.regular, 50f, Ink.INK, Paint.Align.LEFT)
         apps.forEachIndexed { i, a ->
-            val y = 350f + i * 92f
+            val y = 330f + i * 98f
             val d = Ink.dur(a.ms)
-            val dp = Ink.text(Ink.regular, 34f, Ink.SOFT, Paint.Align.RIGHT)
-            c.drawText(d, 630f, y, dp)
-            c.drawText(Ink.fit(a.label, lp, 560f - dp.measureText(d) - 70f), 70f, y, lp)
-            c.drawLine(70f, y + 22f, 630f, y + 22f, Ink.line(Ink.FAINT, 5f))
-            c.drawLine(70f, y + 22f, 70f + 560f * a.ms / maxMs, y + 22f, Ink.line(if (i == 0) Ink.RED else Ink.INK, 7f))
+            val dp = Ink.text(Ink.bold, 44f, Ink.SOFT, Paint.Align.RIGHT)
+            c.drawText(d, 660f, y, dp)
+            c.drawText(Ink.fit(a.label, lp, 620f - dp.measureText(d) - 24f), 40f, y, lp)
+            c.drawLine(42f, y + 24f, 658f, y + 24f, Ink.line(Ink.FAINT, 5f))
+            c.drawLine(42f, y + 24f, 42f + 616f * a.ms / maxMs, y + 24f, Ink.line(if (i == 0) Ink.RED else Ink.INK, 9f))
         }
-        c.drawText("Desbloqueos hoy: ${src.unlocks}", Ink.CX, 735f, Ink.text(Ink.italic, 38f, Ink.SOFT))
+        c.drawText("Desbloqueos hoy: ${src.unlocks}", Ink.CX, 740f, Ink.text(Ink.italic, 46f, Ink.SOFT))
     }
 }
 
@@ -455,20 +485,29 @@ class InkSky(private val ctx: Context) : InkWidget(Prefs.P_SKY) {
         val phase = Astro.phase(now)
         val place = Prefs.place(ctx)
         val south = (place?.lat ?: 40.0) < 0
-        moon(c, Ink.CX, 210f, 140f, phase, south)
-        c.drawText(Astro.phaseName(phase), Ink.CX, 440f, Ink.text(Ink.bold, 56f))
-        c.drawText("Iluminada ${(Astro.illumination(phase) * 100).roundToInt()} %", Ink.CX, 495f, Ink.text(Ink.italic, 42f, Ink.SOFT))
+        moon(c, Ink.CX, 170f, 126f, phase, south)
+        c.drawText(Astro.phaseName(phase), Ink.CX, 396f, Ink.text(Ink.bold, 66f))
+        c.drawText("Iluminada ${(Astro.illumination(phase) * 100).roundToInt()} %", Ink.CX, 456f, Ink.text(Ink.italic, 50f, Ink.SOFT))
         val lat = place?.lat ?: 40.4
         val lon = place?.lon ?: -3.7
         fun next(moon: Boolean, rise: Boolean) = Astro.events(moon, lat, lon, now).firstOrNull { it.rise == rise }?.let { Ink.hm(ctx, it.atMs) } ?: "—"
-        val t = Ink.text(Ink.regular, 38f, Ink.INK)
-        c.drawText("Sale la luna ${next(true, true)}  ·  se pone ${next(true, false)}", Ink.CX, 590f, t)
-        c.drawCircle(Ink.CX - 250f, 653f, 12f, Ink.fill(Ink.RED))
-        c.drawText("Amanece ${next(false, true)}  ·  anochece ${next(false, false)}", Ink.CX + 15f, 665f, t)
-        if (place == null) c.drawText("Elige tu ciudad en los ajustes", Ink.CX, 735f, Ink.text(Ink.italic, 34f, Ink.GREY))
+        Ink.brush(c, 130f, 500f, 570f, 500f, 4f, Ink.FAINT)
+        val label = Ink.text(Ink.italic, 48f, Ink.SOFT, Paint.Align.LEFT)
+        val hour = Ink.text(Ink.bold, 54f, Ink.INK, Paint.Align.RIGHT)
+        fun row(y: Float, name: String, up: String, down: String) {
+            c.drawText(name, 60f, y, label)
+            c.drawText(up, 430f, y, hour)
+            c.drawText(down, 640f, y, hour)
+        }
+        val small = Ink.text(Ink.italic, 42f, Ink.GREY, Paint.Align.RIGHT)
+        c.drawText("sale", 430f, 562f, small)
+        c.drawText("se pone", 640f, 562f, small)
+        row(626f, "Sol", next(false, true), next(false, false))
+        row(694f, "Luna", next(true, true), next(true, false))
+        if (place == null) c.drawText("Elige tu ciudad en los ajustes", Ink.CX, 760f, Ink.text(Ink.italic, 42f, Ink.GREY))
     }
 
-    /** Ink disc with the unlit part shaded; the lit part stays the colour of the water. */
+    /** The way ink painters do it: the night is washed in around the moon, whose lit part is bare paper. */
     private fun moon(c: Canvas, cx: Float, cy: Float, r: Float, phase: Double, south: Boolean) {
         val disc = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
         val waxing = phase < 0.5
@@ -482,30 +521,46 @@ class InkSky(private val ctx: Context) : InkWidget(Prefs.P_SKY) {
         val lit = Path(half)
         if (k < 0) lit.op(ell, Path.Op.UNION) else lit.op(ell, Path.Op.DIFFERENCE)
         val dark = Path(disc).apply { op(lit, Path.Op.DIFFERENCE) }
-        c.drawPath(dark, Ink.fill(0xD81E1713.toInt()))
-        c.drawCircle(cx, cy, r, Ink.line(Ink.INK, 6f))
+        val wash = Ink.fill(0xC01E1713.toInt()).apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }
+        c.drawPath(Path().apply {
+            addOval(RectF(cx - r * 1.24f, cy - r * 1.16f, cx + r * 1.16f, cy + r * 1.18f), Path.Direction.CW)
+            addOval(RectF(cx - r * 1.12f, cy - r * 1.20f, cx + r * 1.26f, cy + r * 1.12f), Path.Direction.CW)
+        }, wash)
+        c.drawCircle(cx, cy, r, Ink.fill(0xFFF7F0E3.toInt()))
+        c.save()
+        c.clipPath(disc)
+        val sea = Ink.fill(0x2E3A3029).apply { maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL) }
+        for (m in SEAS) c.drawOval(RectF(cx + (m[0] - m[2]) * r, cy + (m[1] - m[3]) * r, cx + (m[0] + m[2]) * r, cy + (m[1] + m[3]) * r), sea)
+        c.drawPath(dark, Ink.fill(0xEC1A130F.toInt()).apply { maskFilter = BlurMaskFilter(4f, BlurMaskFilter.Blur.NORMAL) })
+        c.restore()
+    }
+
+    private companion object {
+        /** The dark plains of the moon, roughly where they are: x, y, half width, half height (in radii). */
+        val SEAS = arrayOf(floatArrayOf(-0.30f, -0.42f, 0.32f, 0.26f), floatArrayOf(0.20f, -0.34f, 0.22f, 0.18f), floatArrayOf(0.40f, -0.04f, 0.25f, 0.19f),
+            floatArrayOf(-0.58f, 0.02f, 0.24f, 0.36f), floatArrayOf(-0.20f, 0.30f, 0.24f, 0.17f), floatArrayOf(0.62f, 0.20f, 0.11f, 0.15f))
     }
 }
 
-// ===================================================================== Sistema
+// ===================================================================== Batería y sistema
 
 class InkSystem(private val ctx: Context) : InkWidget(Prefs.P_SYSTEM) {
     override fun stamp() = minute()
 
     override fun draw(c: Canvas) {
-        c.drawText("Sistema", Ink.CX, 80f, Ink.text(Ink.italic, 42f, Ink.SOFT))
+        c.drawText("Batería", Ink.CX, 62f, Ink.text(Ink.italic, 48f, Ink.SOFT))
         val bat = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = bat?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1) } ?: 0
         val status = bat?.getIntExtra(BatteryManager.EXTRA_STATUS, 0) ?: 0
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         val temp = (bat?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
-        c.drawText("$level %", Ink.CX, 210f, Ink.text(Ink.bold, 120f, if (level <= 20 && !charging) Ink.RED else Ink.INK))
+        c.drawText("$level %", Ink.CX, 196f, Ink.text(Ink.bold, 140f, if (level <= 20 && !charging) Ink.RED else Ink.INK))
         val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val sub = if (charging) {
             val left = bm.computeChargeTimeRemaining()
             if (left > 0) "Cargando · lleno en ${Ink.dur(left)}" else "Cargando"
-        } else "Batería"
-        c.drawText(sub, Ink.CX, 270f, Ink.text(Ink.italic, 42f, Ink.SOFT))
+        } else "En uso"
+        c.drawText(sub, Ink.CX, 262f, Ink.text(Ink.italic, 48f, Ink.SOFT))
 
         val st = StatFs(Environment.getDataDirectory().path)
         val total = st.totalBytes / 1e9f
@@ -520,16 +575,16 @@ class InkSystem(private val ctx: Context) : InkWidget(Prefs.P_SYSTEM) {
             PowerManager.THERMAL_STATUS_MODERATE -> "templado"
             else -> "caliente"
         }
-        row(c, 380f, "Almacenamiento", "%.0f de %.0f GB".format(Ink.ES, used, total), used / total)
-        row(c, 500f, "Memoria", "%.1f de %.0f GB".format(Ink.ES, ramU, ramT), ramU / ramT)
-        c.drawText("Temperatura %.0f° · %s".format(Ink.ES, temp, thermal), Ink.CX, 650f, Ink.text(Ink.regular, 40f, Ink.INK))
+        row(c, 378f, "Almacenamiento", "%.0f de %.0f GB".format(Ink.ES, used, total), used / total)
+        row(c, 508f, "Memoria", "%.1f de %.0f GB".format(Ink.ES, ramU, ramT), ramU / ramT)
+        c.drawText("Temperatura %.0f° · %s".format(Ink.ES, temp, thermal), Ink.CX, 660f, Ink.text(Ink.regular, 50f, Ink.INK))
     }
 
     private fun row(c: Canvas, y: Float, label: String, value: String, frac: Float) {
-        c.drawText(label, 70f, y, Ink.text(Ink.regular, 42f, Ink.INK, Paint.Align.LEFT))
-        c.drawText(value, 630f, y, Ink.text(Ink.regular, 36f, Ink.SOFT, Paint.Align.RIGHT))
-        c.drawLine(70f, y + 28f, 630f, y + 28f, Ink.line(Ink.FAINT, 6f))
-        c.drawLine(70f, y + 28f, 70f + 560f * frac.coerceIn(0f, 1f), y + 28f, Ink.line(if (frac > 0.9f) Ink.RED else Ink.INK, 8f))
+        c.drawText(label, 40f, y, Ink.text(Ink.regular, 50f, Ink.INK, Paint.Align.LEFT))
+        c.drawText(value, 660f, y, Ink.text(Ink.bold, 44f, Ink.SOFT, Paint.Align.RIGHT))
+        c.drawLine(42f, y + 32f, 658f, y + 32f, Ink.line(Ink.FAINT, 6f))
+        c.drawLine(42f, y + 32f, 42f + 616f * frac.coerceIn(0f, 1f), y + 32f, Ink.line(if (frac > 0.9f) Ink.RED else Ink.INK, 10f))
     }
 }
 

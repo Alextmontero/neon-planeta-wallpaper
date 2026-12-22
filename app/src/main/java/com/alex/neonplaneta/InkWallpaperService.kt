@@ -1,8 +1,9 @@
 package com.alex.neonplaneta
 
 import android.app.WallpaperManager
+import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Canvas
+import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -11,58 +12,76 @@ import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
 import android.view.SurfaceHolder
+import kotlin.math.hypot
 import kotlin.math.max
 
-/** "Tinta y bambú": the painted pond with the shishi-odoshi. Tap the cane to pour water and change widget. */
+/**
+ * "Tinta y bambú": the painted pond with the shishi-odoshi. Tap the cane and it dips, pours, and the first wave
+ * brings the next widget. The GL thread draws ([InkRenderer]); widgets are painted on a worker thread.
+ */
 class InkWallpaperService : WallpaperService() {
 
     override fun onCreateEngine(): Engine = InkEngine()
 
     inner class InkEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
-        private val ctx get() = this@InkWallpaperService
-        private val thread = HandlerThread("ink-render").apply { start() }
-        private val h = Handler(thread.looper)
-        private val main = Handler(Looper.getMainLooper())
 
-        private var scene: InkScene? = null
+        /** GLSurfaceView that renders into the wallpaper's surface instead of a window. */
+        inner class EngineGLSurfaceView(context: Context) : GLSurfaceView(context) {
+            override fun getHolder(): SurfaceHolder = surfaceHolder
+            fun destroy() = super.onDetachedFromWindow()
+        }
+
+        private val ctx: Context get() = this@InkWallpaperService
+        private val main = Handler(Looper.getMainLooper())
+        private val thread = HandlerThread("ink-widgets").apply { start() }
+        private val work = Handler(thread.looper)
+        private val prefs by lazy { Prefs.of(ctx) }
+
+        private var glView: EngineGLSurfaceView? = null
+        private lateinit var renderer: InkRenderer
         private lateinit var music: MusicTracker
+
+        // worker thread only
         private lateinit var widgets: Map<String, InkWidget>
         private var keys: List<String> = listOf(Prefs.P_MUSIC)
         private var index = 0
         private var nextIndex = 0
-
-        private var visible = false
-        private var animating = false
-        private var anim: InkAnim? = null
-        private var lastFrameNs = 0L
-        private var choreo: Choreographer? = null
-        private var surfaceW = 1
-        private var surfaceH = 1
-        private var scale = 1f
-        private var offX = 0f
-        private var offY = 0f
+        private var shownKey = ""
+        private var shownStamp = Long.MIN_VALUE
+        private var switching = false
+        private var nextStamp = 0L
         private var lastAuto = SystemClock.elapsedRealtime()
         private var wasPlaying = false
 
-        private val prefs by lazy { Prefs.of(ctx) }
-        private val speed get() = prefs.getFloat("jp_speed", 1f).coerceIn(0.5f, 2f)
-        private val ambientOn get() = prefs.getBoolean("jp_ambient", true)
+        private var visible = false
         private var looping = false
+        private var lastNs = 0L
+        private var awakeUntil = 0L
+        private var surfaceW = 1
+        private var surfaceH = 1
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             Ink.init(ctx)
             music = MusicTracker(ctx)
             widgets = createInkWidgets(ctx, music, WeatherSource(ctx), AgendaSource(ctx))
-            keys = Prefs.enabled(ctx, "jp_")
+            renderer = InkRenderer(ctx).apply {
+                alive = prefs.getBoolean("jp_ambient", true)
+                speed = prefs.getFloat("jp_speed", 1f).coerceIn(0.5f, 2f)
+                onPoured = { work.post { poured() } }
+            }
+            glView = EngineGLSurfaceView(ctx).apply {
+                setEGLContextClientVersion(3)
+                setEGLConfigChooser(false)
+                preserveEGLContextOnPause = true
+                setRenderer(renderer)
+                renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+            }
             prefs.registerOnSharedPreferenceChangeListener(this)
             music.start()
-            h.post {
-                choreo = Choreographer.getInstance()
-                scene = InkScene(ctx)
-                refreshCurrent(force = true)
-                drawNow()
-                ensureLoop()
+            work.post {
+                keys = Prefs.enabled(ctx, "jp_")
+                refresh(force = true)
             }
         }
 
@@ -70,227 +89,188 @@ class InkWallpaperService : WallpaperService() {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceW = width
             surfaceH = height
-            h.post { drawNow() }
+            wake()
         }
 
+        /** The system lost our picture (new window, rotation...): GLSurfaceView does not hear this one by itself. */
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             super.onSurfaceRedrawNeeded(holder)
-            h.post { drawNow() }
-        }
-
-        override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-            h.removeCallbacks(tick)
-            h.post {
-                choreo?.removeFrameCallback(frame)
-                looping = false
-                lastFrameNs = 0L
-                val a = anim
-                if (a != null && !a.swapped && nextIndex != index) { scene?.swap(); index = nextIndex }
-                anim = null
-                animating = false
-            }
-            super.onSurfaceDestroyed(holder)
+            wake()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             this.visible = visible
-            h.removeCallbacks(tick)
+            work.removeCallbacks(tick)
             if (visible) {
                 music.start()
-                curWidget()?.onShown()
-                h.post(tick)
-                h.post { lastFrameNs = 0L; ensureLoop() }
+                glView?.onResume()
+                work.post { cur()?.onShown(); refresh(force = true) }
+                work.post(tick)
+                lastNs = 0L
+                wake()
             } else {
-                h.post { choreo?.removeFrameCallback(frame); looping = false }
+                Choreographer.getInstance().removeFrameCallback(frame)
+                looping = false
+                renderer.finishPour()
+                glView?.onPause()
             }
         }
 
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
-            if (key == null) return
             when {
-                key == "jp_order" || key.startsWith("jp_on_") -> h.post {
-                    val cur = keys.getOrNull(index)
+                key == null -> {}
+                key == "jp_order" || key.startsWith("jp_on_") -> work.post {
+                    val now = keys.getOrNull(index)
                     keys = Prefs.enabled(ctx, "jp_")
-                    index = keys.indexOf(cur).coerceAtLeast(0)
-                    refreshCurrent(force = true)
-                    drawNow()
+                    index = keys.indexOf(now).coerceAtLeast(0)
+                    refresh(force = true)
                 }
-                key == "rem_ver" || key == "lat" -> h.post { refreshCurrent(force = true); drawNow() }
-                key == "jp_ambient" -> h.post { lastFrameNs = 0L; ensureLoop(); drawNow() }
+                key == "rem_ver" || key == "lat" -> work.post { refresh(force = true) }
+                key == "jp_ambient" -> { renderer.alive = prefs.getBoolean(key, true); wake() }
+                key == "jp_speed" -> renderer.speed = prefs.getFloat(key, 1f).coerceIn(0.5f, 2f)
             }
         }
 
-        // ------------------------------------------------------------------ ticking
+        // ------------------------------------------------------------------ frames (main thread)
+
+        /** On the display's own beat: 60 fps while the cane pours, 30 for the quiet life, none when still. */
+        private val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(now: Long) {
+                looping = false
+                if (!visible) return
+                val every = if (renderer.lively) 15_000_000L else 31_000_000L
+                if (now - lastNs >= every) {
+                    lastNs = now
+                    renderer.frameNs = now
+                    glView?.requestRender()
+                }
+                if (!renderer.idle || SystemClock.uptimeMillis() < awakeUntil) loop()
+            }
+        }
+
+        private fun loop() {
+            if (looping || !visible) return
+            looping = true
+            Choreographer.getInstance().postFrameCallback(frame)
+        }
+
+        /** Draws for a while even if nothing moves, so that whatever changed surely reaches the screen. */
+        private fun wake() {
+            awakeUntil = SystemClock.uptimeMillis() + 1500L
+            renderer.wake()
+            loop()
+        }
+
+        // ------------------------------------------------------------------ widgets (worker thread)
+
+        private fun cur(): InkWidget? = keys.getOrNull(index)?.let { widgets[it] }
 
         private val tick = object : Runnable {
             override fun run() {
                 if (!visible) return
-                if (!animating) {
-                    curWidget()?.tick()
-                    if (refreshCurrent(force = false) && !looping) drawNow()
+                if (switching) {
+                    // the one arriving may still be fetching what it has to say
+                    keys.getOrNull(nextIndex)?.let { widgets[it] }?.let {
+                        val s = it.stamp()
+                        if (s != nextStamp) { nextStamp = s; renderer.paint(next = true) { c -> it.draw(c) } }
+                    }
+                } else {
+                    cur()?.tick()
+                    if (keys.size > 1) widgets[keys[(index + 1) % keys.size]]?.tick()     // ready before its turn
+                    refresh(force = false)
                     automation()
                 }
-                h.postDelayed(this, 1000L)
+                work.postDelayed(this, 1000L)
             }
         }
 
-        private fun curWidget(): InkWidget? = keys.getOrNull(index)?.let { widgets[it] }
+        /** Repaints the widget on show if what it says has changed. */
+        private fun refresh(force: Boolean) {
+            if (switching) return
+            val key = keys.getOrNull(index) ?: return
+            val w = widgets[key] ?: return
+            val s = w.stamp()
+            if (!force && shownKey == key && shownStamp == s) return
+            renderer.paint(next = false) { w.draw(it) }
+            shownKey = key
+            shownStamp = s
+            main.post { wake() }
+        }
 
         private fun automation() {
             val playing = music.snapshot().playing
             if (playing && !wasPlaying && prefs.getBoolean("jp_music_on_play", true)) {
                 val i = keys.indexOf(Prefs.P_MUSIC)
-                if (i >= 0 && i != index) startSwitch(i)
+                if (i >= 0 && i != index) pourTo(i)
             }
             wasPlaying = playing
             if (prefs.getBoolean("jp_auto", false) && keys.size > 1) {
                 val every = prefs.getInt("jp_auto_min", 5) * 60_000L
-                if (SystemClock.elapsedRealtime() - lastAuto > every) startSwitch(-1)
+                if (SystemClock.elapsedRealtime() - lastAuto > every) pourTo(-1)
             }
         }
 
-        /** Re-renders the current widget if its content changed. */
-        private fun refreshCurrent(force: Boolean): Boolean {
-            val s = scene ?: return false
-            val key = keys.getOrNull(index) ?: return false
-            val w = widgets[key] ?: return false
-            if (!force && s.cur.key == key && s.cur.stamp == w.stamp()) return false
-            s.paint(s.cur, w)
-            return true
-        }
-
-        // ------------------------------------------------------------------ the pour
-
-        private fun startSwitch(target: Int) {
-            val s = scene ?: return
-            if (animating) return
+        private fun pourTo(target: Int) {
+            if (switching) return
             lastAuto = SystemClock.elapsedRealtime()
             nextIndex = if (target >= 0) target else if (keys.size > 1) (index + 1) % keys.size else index
-            val w = widgets[keys[nextIndex]] ?: return
+            val w = keys.getOrNull(nextIndex)?.let { widgets[it] } ?: return
             w.onShown()
             w.tick()
-            s.paint(s.next, w)
-            anim = InkAnim(sameWidget = nextIndex == index, sim = s.sim)
-            animating = true
-            ensureLoop()
+            switching = true
+            nextStamp = w.stamp()
+            renderer.paint(next = true) { w.draw(it) }
+            renderer.startPour()
+            main.post { wake() }
         }
 
-        private fun ensureLoop() {
-            if (looping || !visible || scene == null) return
-            if (anim == null && !ambientOn && (scene?.sim?.live != true)) return
-            looping = true
-            choreo?.postFrameCallback(frame)
-        }
-
-        /**
-         * One loop for everything that moves, on vsync: 60 fps while the cane pours, 30 fps for the
-         * gentle life of the scene (swell, pine, birds), and it stops when nothing moves.
-         */
-        private val frame = object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                looping = false
-                val s = scene ?: return
-                if (!visible) return
-                val a = anim
-                val amb = ambientOn
-                if (a == null && lastFrameNs != 0L && frameTimeNanos - lastFrameNs < 30_000_000L) {
-                    looping = true
-                    choreo?.postFrameCallback(this)
-                    return
-                }
-                val dt = if (lastFrameNs == 0L) 1f / 60f else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceAtMost(0.1f)
-                lastFrameNs = frameTimeNanos
-                // the swell fades in and out smoothly when the option changes
-                val target = if (amb) 1f else 0f
-                s.sim.ambient += (target - s.sim.ambient) * kotlin.math.min(1f, dt * 1.5f)
-                if (!amb && s.sim.ambient < 0.01f) s.sim.ambient = 0f
-                if (amb || s.ambient.birds.isNotEmpty()) s.ambient.step(dt, s.sim)
-                if (a != null) {
-                    a.step(dt * speed)
-                    if (a.swapNow) {
-                        s.swap()
-                        index = nextIndex
-                    }
-                    if (a.done || a.t > 8f) {
-                        if (!a.swapped && nextIndex != index) { s.swap(); index = nextIndex }
-                        anim = null
-                        animating = false
-                    }
-                } else {
-                    s.sim.step(dt)
-                }
-                drawNow(anim)
-                if (anim != null || amb || s.sim.live || s.ambient.birds.isNotEmpty()) {
-                    looping = true
-                    choreo?.postFrameCallback(this)
-                } else {
-                    lastFrameNs = 0L
-                }
-            }
+        private fun poured() {
+            switching = false
+            index = nextIndex.coerceIn(0, max(0, keys.size - 1))
+            refresh(force = true)
         }
 
         // ------------------------------------------------------------------ taps
 
+        /** Taps on empty home-screen space are forwarded by the launcher. */
         override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: Bundle?, resultRequested: Boolean): Bundle? {
             if (action == WallpaperManager.COMMAND_TAP) {
-                val dx = (x - offX) / scale
-                val dy = (y - offY) / scale
-                h.post { handleTap(dx, dy) }
+                val s = max(surfaceW / InkGeo.DW, surfaceH / InkGeo.DH)
+                tap((x - (surfaceW - InkGeo.DW * s) / 2f) / s, (y - (surfaceH - InkGeo.DH * s) / 2f) / s)
             }
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
-        private fun handleTap(x: Float, y: Float) {
-            val s = scene ?: return
-            if (animating) return
-            if (s.hitsCane(x, y)) {
-                startSwitch(-1)
-                return
-            }
-            if (s.inWidget(x, y)) {
-                val w = curWidget() ?: return
-                val lx = x - InkScene.WX
-                val ly = y - InkScene.WY
+        private fun tap(x: Float, y: Float) {
+            if (renderer.pouring) return
+            if (onCane(x, y)) { work.post { pourTo(-1) }; return }
+            if (x < InkGeo.WX || y < InkGeo.WY || x > InkGeo.WX + InkGeo.WW || y > InkGeo.WY + InkGeo.WH) return
+            work.post {
+                if (switching) return@post
+                val w = cur() ?: return@post
                 main.post {
-                    if (w.onTap(ctx, lx, ly)) h.postDelayed({ refreshCurrent(force = true); drawNow() }, 250L)
+                    if (w.onTap(ctx, x - InkGeo.WX, y - InkGeo.WY)) work.postDelayed({ refresh(force = true) }, 250L)
                 }
             }
         }
 
-        // ------------------------------------------------------------------ drawing
-
-        private fun drawNow(a: InkAnim? = null) {
-            val s = scene ?: return
-            val holder = surfaceHolder ?: return
-            var c: Canvas? = null
-            try {
-                c = try { holder.lockHardwareCanvas() } catch (_: Exception) { null } ?: holder.lockCanvas()
-                if (c == null) return
-                scale = max(surfaceW / InkScene.DW, surfaceH / InkScene.DH)
-                offX = (surfaceW - InkScene.DW * scale) / 2f
-                offY = (surfaceH - InkScene.DH * scale) / 2f
-                c.drawColor(0xFFEDE6D8.toInt())
-                c.save()
-                c.translate(offX, offY)
-                c.scale(scale, scale)
-                s.draw(c, a, 0f)
-                c.restore()
-            } catch (_: Exception) {
-            } finally {
-                if (c != null) try { holder.unlockCanvasAndPost(c) } catch (_: Exception) { }
-            }
+        private fun onCane(x: Float, y: Float): Boolean {
+            if (x in 990f..1115f && y in 1450f..1920f) return true
+            val ax = 431f; val ay = 1298f                // mouth and back end at rest
+            val vx = 1230f - ax; val vy = 1755f - ay
+            val t = (((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)).coerceIn(0f, 1f)
+            return hypot(x - (ax + vx * t), y - (ay + vy * t)) < 120f
         }
 
         override fun onDestroy() {
+            visible = false
+            Choreographer.getInstance().removeFrameCallback(frame)
             prefs.unregisterOnSharedPreferenceChangeListener(this)
-            h.removeCallbacksAndMessages(null)
-            h.post {
-                choreo?.removeFrameCallback(frame)
-                scene?.release()
-                scene = null
-                thread.quitSafely()
-            }
+            work.removeCallbacksAndMessages(null)
+            thread.quitSafely()
+            glView?.destroy()
+            glView = null
             music.release()
             super.onDestroy()
         }
