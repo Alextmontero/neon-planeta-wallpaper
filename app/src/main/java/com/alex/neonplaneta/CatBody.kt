@@ -215,7 +215,9 @@ class CatBody {
         val c = ((l1 * l1 + l * l - l2 * l2) / (2 * l1 * l)).coerceIn(-1f, 1f)
         // elbows point backwards, knees forwards, both slightly outwards
         val pr = R[parent]
-        val fwd = pr.turn(V3(if (fore) -1f else 1f, s * (if (fore) 0.10f else 0.22f), if (fore) 0f else 0.25f))
+        // an arm that reaches up keeps its elbow down
+        val up = if (fore) ((u.z + 0.75f) / 0.9f).coerceIn(0f, 1f) * ((foot.z - groundZ - 5f) / 6f).coerceIn(0f, 1f) else 0f
+        val fwd = pr.turn(V3(if (fore) -1f else 1f, s * (if (fore) 0.10f + 0.25f * up else 0.22f), if (fore) 0f else 0.25f)) + V3(0f, 0f, -1.6f * up)
         val n = perp(u, fwd)
         val mid = top + u * (l1 * c) + n * (l1 * sqrt(max(0f, 1 - c * c)))
         val end = top + u * l

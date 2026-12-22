@@ -24,3 +24,7 @@ class FakeMusic : Activity() {
 ''')
 p='app/src/main/AndroidManifest.xml'; s=open(p).read()
 open(p,'w').write(s.replace('</application>','<activity android:name=".FakeMusic" android:exported="true"/></application>'))
+
+p='app/src/main/java/com/alex/neonplaneta/ScreenTime.kt'; s=open(p).read(); a='        unlocks = unl\n'; assert a in s
+s=s.replace(a,a+'        top = listOf(AppUse("a","WhatsApp",4_500_000L),AppUse("b","Instagram",3_100_000L),AppUse("c","YouTube",2_400_000L),AppUse("d","Microsoft Teams",900_000L)); todayMs = 11_460_000L; unlocks = 63\n')
+open(p,'w').write(s)

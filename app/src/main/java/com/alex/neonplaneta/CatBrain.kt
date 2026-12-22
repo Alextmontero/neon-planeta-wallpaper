@@ -295,11 +295,12 @@ class CatBrain(seed: Int = 1) {
         target = Postures.SIT.with(Pose.HP to -26f, Pose.HY to s * 10f, Pose.NK to -8f, Pose.PR to -s * 3f); softness = 1.4f
         val n = 3 + rnd.nextInt(3)
         repeat(n) { k ->
-            pawTo[0] = 17.5f; pawTo[1] = s * 2.2f; pawTo[2] = 17.5f
+            pawTo[0] = 6.6f; pawTo[1] = s * 0.9f; pawTo[2] = -4.6f; pawPitch = 38f
             repeat(3) { bob = 1f; rest(0.17f); bob = 0f; rest(0.19f) }
             if (k > 0) {
                 target = target.with(Pose.HR to s * 16f, Pose.HP to -20f, Pose.HY to -s * 6f)
-                repeat(2) { pawTo[0] = 14.5f; pawTo[1] = s * 5.6f; pawTo[2] = 24.5f; rest(0.26f); pawTo[0] = 18.5f; pawTo[1] = s * 3.6f; pawTo[2] = 19f; rest(0.24f) }
+                pawPitch = 72f
+                repeat(2) { pawTo[0] = 1.6f; pawTo[1] = s * 5.0f; pawTo[2] = 0.6f; rest(0.34f); pawTo[0] = 5.4f; pawTo[1] = s * 3.6f; pawTo[2] = -4.0f; rest(0.32f) }
                 target = target.with(Pose.HR to 0f, Pose.HP to -26f, Pose.HY to s * 10f)
             }
         }
@@ -533,9 +534,11 @@ class CatBrain(seed: Int = 1) {
         val pk = pawK.to(if (paw >= 0) 1f else 0f, dt)
         if (paw >= 0) lastPaw = paw
         if (pk > 0.01f) {
-            for (k in 0..2) pawAt[k] += (pawTo[k] - pawAt[k]) * min(1f, dt * 13f)
-            val f = at + Quat.yaw(yaw).turn(V3(pawAt[0], pawAt[1], pawAt[2]))
-            tmpFeet[lastPaw] = feet[lastPaw].mix(f, ease(pk)); tmpPitch[lastPaw] = fpitch[lastPaw] + (pawPitch - fpitch[lastPaw]) * ease(pk)
+            // the paw goes to a place on the face, and the face licks it
+            val g = body.headPos + body.headRot.turn(V3(pawTo[0], pawTo[1], pawTo[2]))
+            pawAt = if (pk < 0.04f) g else pawAt.mix(g, min(1f, dt * 10f)); pawTilt += (pawPitch - pawTilt) * min(1f, dt * 10f)
+            val f = pawAt
+            tmpFeet[lastPaw] = feet[lastPaw].mix(f, ease(pk)); tmpPitch[lastPaw] = fpitch[lastPaw] + (pawTilt - fpitch[lastPaw]) * ease(pk)
         }
         if (dig > 0f) {
             dig += dt * 4.6f * pace
@@ -553,7 +556,7 @@ class CatBrain(seed: Int = 1) {
     }
     private var breath = 0f
     private var lastPaw = 0
-    private val pawAt = floatArrayOf(11f, 3f, 4f)
+    private var pawAt = V3(0f, 0f, 0f); private var pawTilt = 40f
 
     private fun ears(dt: Float) {
         nextEar -= dt

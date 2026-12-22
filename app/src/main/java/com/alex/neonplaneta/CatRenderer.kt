@@ -222,6 +222,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glUniform3f(p["uRimDir"], RIM_DIR.x, RIM_DIR.y, RIM_DIR.z)
     }
     private var shadeK = 1f
+    /** How bright the day is let into the room. */
+    private val DAY = 1.38f
 
     /** Lamp and sun, mixed while the day turns. */
     private fun light(): Light {
@@ -254,7 +256,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         var p = use("back")
         bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D)
         G.glUniform1f(p["uT"], time)
-        G.glUniform4f(p["uLight"], lamp, dayNow, life, 0f)
+        G.glUniform4f(p["uLight"], lamp, dayNow * DAY, life, 0f)
         rect(p, 0f, 0f, DW, DH)
 
         G.glEnable(G.GL_BLEND)
@@ -266,7 +268,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glUniform4fv(p["uView"], 1, view, 0)
         bind(p, "uCur", 0, curTex); bind(p, "uNext", 1, nextTex); bind(p, "uLampOn", 2, texs["lamp"]!!); bind(p, "uSunOn", 3, texs["sun"]!!); bind(p, "uLut", 4, texs["lut"]!!, G.GL_TEXTURE_3D)
         G.glUniform1f(p["uWave"], if (switching) brain.wave else -1f)
-        G.glUniform4f(p["uLight"], lamp, dayNow, life, 0f)
+        G.glUniform4f(p["uLight"], lamp, dayNow * DAY, life, 0f)
         G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
         G.glBindVertexArray(rugVao)
         G.glDrawElements(G.GL_TRIANGLES, rugCount, G.GL_UNSIGNED_SHORT, 0)

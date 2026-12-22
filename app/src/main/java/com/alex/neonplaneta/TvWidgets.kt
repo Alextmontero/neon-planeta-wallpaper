@@ -210,15 +210,20 @@ class TvAgenda(private val ctx: Context, private val src: AgendaSource) : TvWidg
         if (!src.hasPermission()) { Tv.message(c, "Sin calendario", "permítelo en los ajustes", Tv.YELLOW); return }
         val evs = src.today.filter { it.end > now || it.allDay }.take(5)
         if (evs.isEmpty()) Tv.message(c, "Nada más hoy", "fin de la emisión", Tv.YELLOW)
+        // long titles take a second line while there is room for it
+        var y = 226f; var room = 414f - (evs.size - 1) * 88f
         evs.forEachIndexed { i, e ->
-            val y = 226f + i * 88f
             val col = if (i == 0) Tv.YELLOW else Tv.WHITE
             val hp = Tv.text(84f, col)
             val hour = if (e.allDay) "HOY" else Ink.hm(ctx, e.begin)
             c.drawText(hour, Tv.L, y, hp)
             val x = max(Tv.L + 216f, Tv.L + hp.measureText(hour) + 34f)
             val t = Tv.text(84f, col)
-            c.drawText(Ink.shrink(Tv.up(e.title), t, Tv.R - x, 56f), x, y, t)
+            val w = Tv.R - x; val title = Tv.up(e.title)
+            if (t.measureText(title) * 60f / 84f > w && room >= 62f) {
+                t.textSize = 70f; Ink.lines(title, t, w, 2).forEachIndexed { k, l -> if (k > 0) { y += 62f; room -= 62f }; c.drawText(l, x, y, t) }
+            } else c.drawText(Ink.shrink(title, t, w, 56f), x, y, t)
+            y += 88f
         }
         src.tomorrow?.let {
             val t = Tv.text(52f, 0xFF9FF0D0.toInt(), Paint.Align.CENTER)

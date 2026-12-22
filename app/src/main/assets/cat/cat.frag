@@ -5,7 +5,7 @@ uniform vec3 uKeyDir, uKey, uSky, uGround, uRim, uRimDir;
 //COAT
 float lit(vec3 w, vec3 n){
   vec4 s = uSun*vec4(w + n*0.006, 1.0); vec3 p = s.xyz*0.5 + 0.5; float a = 0.0;
-  for (int i = 0; i < 6; i++) { float t = float(i)*2.4 + 0.6; a += texture(uShade, vec3(p.xy + vec2(cos(t), sin(t))*sqrt((float(i) + 0.5)/6.0)*0.011, p.z - 0.010)); }
+  for (int i = 0; i < 6; i++) { float t = float(i)*2.4 + 0.6; a += texture(uShade, vec3(p.xy + vec2(cos(t), sin(t))*sqrt((float(i) + 0.5)/6.0)*0.011, min(p.z - 0.010, 0.999))); }
   return a/6.0;
 }
 void main(){

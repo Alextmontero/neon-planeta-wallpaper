@@ -208,11 +208,17 @@ class RugAgenda(private val ctx: Context, private val src: AgendaSource) : InkWi
         val evs = src.today.filter { it.end > now || it.allDay }.take(5)
         if (evs.isEmpty()) Rug.message(c, "Nada más por hoy", "día libre")
         val step = if (evs.size > 4) 98f else 112f
+        // long titles take a second line while there is room for it
+        var y = 362f; var room = 446f - (evs.size - 1) * step
         evs.forEachIndexed { i, e ->
-            val y = 362f + i * step; val col = if (i == 0) Rug.OCHRE else Rug.CREAM
+            val col = if (i == 0) Rug.OCHRE else Rug.CREAM
             val hp = Rug.text(68f, col); val hour = if (e.allDay) "Hoy" else Ink.hm(ctx, e.begin); c.drawText(hour, Rug.L, y, hp)
             val x = max(Rug.L + 206f, Rug.L + hp.measureText(hour) + 28f); val t = Rug.text(72f, col, Paint.Align.LEFT, i == 0)
-            c.drawText(Ink.shrink(e.title, t, Rug.R - x, 52f), x, y, t)
+            val w = Rug.R - x
+            if (t.measureText(e.title) * 56f / 72f > w && room >= 66f) {
+                t.textSize = 60f; Ink.lines(e.title, t, w, 2).forEachIndexed { k, l -> if (k > 0) { y += 66f; room -= 66f }; c.drawText(l, x, y, t) }
+            } else c.drawText(Ink.shrink(e.title, t, w, 46f), x, y, t)
+            y += step
         }
         src.tomorrow?.let { val t = Rug.text(54f, Rug.OCHRE, Paint.Align.CENTER, false); c.drawText(Ink.shrink("Mañana ${if (it.allDay) "" else Ink.hm(ctx, it.begin)} ${it.title}", t, Rug.R - Rug.L, 42f), Rug.CX, 862f, t) }
     }
@@ -230,7 +236,7 @@ class RugReminders(private val ctx: Context) : InkWidget(Prefs.P_REMIND) {
         list.take(ROWS).forEachIndexed { i, r ->
             val y = Y0 + i * DY
             c.drawRect(Rug.L, y - 32f, Rug.L + 64f, y + 32f, Ink.fill(Rug.CREAM)); c.drawRect(Rug.L + 13f, y - 19f, Rug.L + 51f, y + 19f, Ink.fill(Rug.RUST))
-            val t = Rug.text(68f); c.drawText(Ink.shrink(r.text, t, Rug.R - Rug.L - 96f, 52f), Rug.L + 96f, y + if (r.due > 0) 2f else 22f, t)
+            val t = Rug.text(68f); c.drawText(Ink.shrink(r.text, t, Rug.R - Rug.L - 96f, 44f), Rug.L + 96f, y + if (r.due > 0) 2f else 22f, t)
             if (r.due > 0) c.drawText(ReminderStore.whenText(ctx, r.due), Rug.L + 96f, y + 54f, Rug.text(48f, if (r.due <= end) Rug.OCHRE else Rug.CREAM, Paint.Align.LEFT, false))
         }
         c.drawText("+  Añadir", Rug.CX, 866f, Rug.text(74f, Rug.OCHRE, Paint.Align.CENTER))
@@ -271,7 +277,9 @@ class RugSky(private val ctx: Context) : InkWidget(Prefs.P_SKY) {
         Rug.ground(c, Rug.NIGHT, Rug.OCHRE, Rug.TEAL)
         val s = WidgetData.sky(ctx)
         val r = kotlin.random.Random(9); val st = Ink.fill(0xFF8FA0D0.toInt())
-        repeat(34) { val x = 120f + r.nextFloat() * 880f; val y = 120f + r.nextFloat() * 760f; val k = 5f + r.nextFloat() * 5f; c.drawPath(Path().apply { moveTo(x, y - k); lineTo(x + k, y); lineTo(x, y + k); lineTo(x - k, y); close() }, st) }
+        repeat(34) { val x = 120f + r.nextFloat() * 880f; val y = 120f + r.nextFloat() * 760f; val k = 5f + r.nextFloat() * 5f
+            if ((x > 470f && y in 190f..480f) || (y > 560f && (x < 370f || x > 440f)) || (x > 660f && y > 550f)) return@repeat     // never on the letters
+            c.drawPath(Path().apply { moveTo(x, y - k); lineTo(x + k, y); lineTo(x, y + k); lineTo(x - k, y); close() }, st) }
         val cx = 306f; val cy = 318f; val R = 150f
         val disc = Path().apply { addCircle(cx, cy, R, Path.Direction.CW) }
         val k = cos(2 * Math.PI * s.phase).toFloat(); val right = (s.phase < 0.5) != s.south
