@@ -1,9 +1,10 @@
 //SHADE
 in vec3 vW, vN, vUp; in vec2 vUv; in float vZ; out vec4 o;
 uniform sampler2D uTex; uniform float uGlow; uniform vec4 uUv, uBox;
-vec4 at(vec2 u){ return u.x < uUv.x || u.y < uUv.y || u.x > uUv.x + uUv.z || u.y > uUv.y + uUv.w ? vec4(0.0) : texture(uTex, u); }
+vec2 gx, gy;
+vec4 at(vec2 u){ return u.x < uUv.x || u.y < uUv.y || u.x > uUv.x + uUv.z || u.y > uUv.y + uUv.w ? vec4(0.0) : textureGrad(uTex, u, gx, gy); }
 void main(){
-  vec4 c = texture(uTex, vUv);
+  gx = dFdx(vUv)*0.75; gy = dFdy(vUv)*0.75; vec4 c = textureGrad(uTex, vUv, gx, gy);
   if (uGlow > 0.0) { if (c.a < 0.02) discard; o = vec4(look(uLut, lin(c.rgb/c.a)*uGlow*uLight.y)*c.a, c.a); return; }
   vec3 V = normalize(vW - EYE), n = normalize(vN); float f = dot(V, n); bool back = f > 0.0;
   // the card has a thickness: where the front is missing, the ray may still meet the cut edge behind it

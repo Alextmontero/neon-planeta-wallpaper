@@ -41,10 +41,10 @@ class Spread(val name: String, vararg c: Cut) {
         val cell = 8; val sky = FloatArray(W / cell) { if (it * cell < FAR_W) TOP else NEAR_H }
         for (q in cuts.sortedWith(compareByDescending<Cut> { if (it.w * it.den > 700f) 1 else 0 }.thenByDescending { it.h * it.den })) {
             q.aw = q.w * q.den * k; q.ah = q.h * q.den * k
-            val n = kotlin.math.ceil((q.aw + 6f) / cell).toInt(); var at = -1; var best = 1e9f
+            val n = kotlin.math.ceil((q.aw + 14f) / cell).toInt(); var at = -1; var best = 1e9f
             for (x in 0..sky.size - n) { var y = 0f; for (i in 0 until n) y = max(y, sky[x + i]); if (y < best) { best = y; at = x } }
-            if (at < 0 || best + q.ah + 6f > H) return false
-            q.ax = at * cell + 3f; q.ay = best + 3f; for (i in 0 until n) sky[at + i] = best + q.ah + 6f
+            if (at < 0 || best + q.ah + 14f > H) return false
+            q.ax = at * cell + 7f; q.ay = best + 7f; for (i in 0 until n) sky[at + i] = best + q.ah + 14f
         }
         return true
     }
@@ -341,8 +341,8 @@ class AgendaPop(val day: String, val hour: Int, val minute: Int, val items: List
 /** A paper theatre: the record on stage, waves that rise with the music, and notes on threads. */
 class MusicPop(val on: Boolean, val title: String, val artist: String, val art: Bitmap?, val playing: Boolean, val k: Float, val total: String) : PopUp(SPREAD) {
     companion object {
-        val SPREAD = Spread("musica", Cut(0.74f, -0.78f, 1.56f, 0.70f, den = 460f), Cut(0.62f, -0.76f, 1.52f, 0.34f, move = Cut.WAVE, den = 520f, band = 0), Cut(0.54f, -0.76f, 1.52f, 0.28f, move = Cut.WAVE, den = 560f, band = 1),
-            Cut(0.42f, -0.32f, 0.64f, 0.64f, 0.17f, Cut.BEAT, den = 760f), Cut(0.36f, -0.70f, 0.32f, 0.56f, 0.34f, Cut.SWING), Cut(0.36f, 0.38f, 0.32f, 0.56f, 0.34f, Cut.SWING),
+        val SPREAD = Spread("musica", Cut(0.74f, -0.78f, 1.56f, 0.70f, den = 340f), Cut(0.62f, -0.76f, 1.52f, 0.34f, move = Cut.WAVE, den = 400f, band = 0), Cut(0.54f, -0.76f, 1.52f, 0.28f, move = Cut.WAVE, den = 420f, band = 1),
+            Cut(0.42f, -0.32f, 0.64f, 0.64f, 0.17f, Cut.BEAT, den = 680f), Cut(0.36f, -0.70f, 0.32f, 0.56f, 0.34f, Cut.SWING, den = 470f), Cut(0.36f, 0.38f, 0.32f, 0.56f, 0.34f, Cut.SWING, den = 470f),
             Cut(0.28f, -0.97f, 1.94f, 1.16f, den = 700f), Cut(0.12f, -0.80f, 1.60f, 0.12f, den = 560f))
         const val BY = 1270f
     }
@@ -410,8 +410,8 @@ class RemindPop(val items: List<Item>, val total: Int) : PopUp(SPREAD) {
         if (items.isEmpty()) { p.text("Nada por hacer", 0f, 830f, Paper.title, 180f, align = C); p.text("Disfruta del jardín", 0f, 1010f, Paper.medium, 124f, Paper.SOFT, C) }
         items.take(ROWS).forEachIndexed { i, r ->
             val y = Y0 + i * DY; p.line(p.box(-830f, y - 80f, -720f, y + 60f, 22f), 17f, COLOURS[i])
-            p.text(r.text, -660f, y + if (r.due.isEmpty()) 42f else -14f, Paper.bold, 118f, room = 1490f, least = 98f)
-            if (r.due.isNotEmpty()) p.text(r.due, -660f, y + 100f, Paper.medium, 88f, if (r.late) Paper.RED else Paper.SOFT, room = 1490f)
+            p.text(r.text, -660f, y + if (r.due.isEmpty()) 34f else -30f, Paper.bold, 114f, room = 1490f, least = 94f)
+            if (r.due.isNotEmpty()) p.text(r.due, -660f, y + 60f, Paper.medium, 80f, if (r.late) Paper.RED else Paper.SOFT, room = 1490f)
         }
         p.flat(p.box(-330f, 1385f, 330f, 1500f, 50f), ink); p.text("+ Añadir", 0f, 1478f, Paper.title, 98f, Paper.CREAM, C, tall = 1.1f)
     }
@@ -423,10 +423,10 @@ class RemindPop(val items: List<Item>, val total: Int) : PopUp(SPREAD) {
             3 -> p.line(p.path { moveTo(-810f, -850f); quadTo(0f, -690f, 810f, -850f) }, 13f, 0xFF7A5B40.toInt())
             in 4..7 -> {
                 val k = i - 4; val r = items.getOrNull(k) ?: return; val x = NX[k] * 1000f; val y = -NZ[k] * 1000f; val col = COLOURS[k]
-                p.glue(p.path { moveTo(x - 160f, y + 10f); lineTo(x + 160f, y + 10f); lineTo(x + 160f, y + 380f); lineTo(x + 92f, y + 446f); lineTo(x - 160f, y + 446f); close() }, Paper.mix(col, 0xFFFFFBF0.toInt(), 0.30f)); p.glue(p.poly(x + 160f, y + 380f, x + 92f, y + 446f, x + 96f, y + 384f), Paper.tone(col, 0.85f))
+                p.glue(p.path { moveTo(x - 160f, y + 10f); lineTo(x + 160f, y + 10f); lineTo(x + 160f, y + 380f); lineTo(x + 92f, y + 446f); lineTo(x - 160f, y + 446f); close() }, Paper.mix(col, 0xFFFFFBF0.toInt(), 0.45f)); p.glue(p.poly(x + 160f, y + 380f, x + 92f, y + 446f, x + 96f, y + 384f), Paper.tone(col, 0.85f))
                 val q = p.pen(Paper.title, 86f); val ws = r.text.split(' ').filter { it.isNotEmpty() }; val o = ArrayList<String>(); var cur = ""
                 for (w in ws) { val t = if (cur.isEmpty()) w else "$cur $w"; if (q.measureText(t) <= 285f) cur = t else { if (cur.isNotEmpty()) o.add(cur); cur = w }; if (o.size == 3) break }; if (cur.isNotEmpty() && o.size < 3) o.add(cur)
-                o.take(3).forEachIndexed { n, l -> p.text(l, x, y + 138f + n * 100f, Paper.title, 86f, 0xFFFFFBF0.toInt(), Paint.Align.CENTER, 292f, 58f, 1.05f) }
+                o.take(3).forEachIndexed { n, l -> p.text(l, x, y + 138f + n * 100f, Paper.title, 86f, Paper.INK, Paint.Align.CENTER, 292f, 58f, 1.05f) }
                 for (s in intArrayOf(-1, 1)) p.glue(p.box(x + s * 96f - 14f, y - 26f, x + s * 96f + 14f, y + 54f, 9f), 0xFFE2BE84.toInt(), 0.7f)
             }
             8 -> { p.flat(p.box(-950f, -20f, 950f, 20f), 0xFF7FA65A.toInt()); p.bush(-930f, 300f, 0xFF6E9A55.toInt(), 5); p.bush(620f, 300f, 0xFF6E9A55.toInt(), 6)
@@ -457,7 +457,7 @@ class SkyPop(val phase: Double, val name: String, val lit: Int, val south: Boole
         when (i) {
             0 -> { p.glue(p.path { moveTo(-950f, 20f); var x = -950f; var k = 0; while (x < 950f) { lineTo(x, -230f - (k * 61 % 90)); x += 120f; lineTo(min(x, 950f), -430f - (k * 83 % 130)); x += 120f; k++ }; lineTo(950f, -260f); lineTo(950f, 20f); close() }, 0xFF50649A.toInt()); p.glue(p.hills(-950f, 950f) { 220f + 60f * sin(it * 0.006f) + 20f * sin(it * 0.02f) }, 0xFF43578A.toInt()) }
             1 -> p.moon(0f, -660f, 318f, phase, south)
-            2, 3 -> { val x0 = if (i == 2) -690f else 650f; val top = if (i == 2) -1030f else -1090f; val r = Random(i + 1); p.glue(p.cloud(x0, top + 100f, 215f), 0xFF6C7DB4.toInt()); for (k in -2..2) { val x = x0 + k * 88f; val y = top + 130f + ((k + 2) * 197 % 480) + r.nextFloat() * 60f; p.line(x, top + 110f, x, y + 40f, 4f, 0xFFE9E4D6.toInt()); p.glue(p.star(x, y + 40f, 36f + (k + 2) * 5f % 17f), if (k % 2 == 0) 0xFFF7D57A.toInt() else 0xFFFFF1C4.toInt(), 0.7f) } }
+            2, 3 -> { val x0 = if (i == 2) -690f else 650f; val top = if (i == 2) -1030f else -1090f; val r = Random(i + 1); p.glue(p.cloud(x0, top + 170f, 165f), 0xFF6C7DB4.toInt()); for (k in -2..2) { val x = x0 + k * 72f; val y = top + 130f + ((k + 2) * 197 % 480) + r.nextFloat() * 60f; p.line(x, top + 180f, x, y + 80f, 4f, 0xFFE9E4D6.toInt()); p.glue(p.star(x, y + 80f, 36f + (k + 2) * 5f % 17f), if (k % 2 == 0) 0xFFF7D57A.toInt() else 0xFFFFF1C4.toInt(), 0.7f) } }
             4 -> {
                 p.glue(p.hills(-960f, 960f) { 160f + 90f * sin(it * 0.0036f - 0.2f) }, 0xFF2F5560.toInt())
                 p.glue(p.box(390f, -400f, 650f, -150f), 0xFFE9DFC8.toInt()); p.glue(p.path { addArc(RectF(372f, -548f, 668f, -252f), 180f, 180f); close() }, 0xFFC9C3B4.toInt()); p.flat(p.poly(470f, -404f, 440f, -528f, 500f, -546f, 540f, -404f), 0xFF26324E.toInt()); p.glue(p.poly(480f, -440f, 380f, -545f, 408f, -556f, 512f, -455f), 0xFFC2402F.toInt()); p.glue(p.box(376f, -412f, 664f, -388f), 0xFFA89F8C.toInt())
