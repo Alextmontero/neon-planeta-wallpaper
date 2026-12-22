@@ -133,6 +133,42 @@
                 android:resource="@xml/wallpaper_cat" />
         </service>
 
+        <!-- Lluvia en la ventana -->
+        <activity
+            android:name=".RainSettingsActivity"
+            android:exported="true" />
+
+        <service
+            android:name=".RainWallpaperService"
+            android:exported="true"
+            android:label="@string/wp_rain_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper_rain" />
+        </service>
+
+        <!-- El libro desplegable -->
+        <activity
+            android:name=".BookSettingsActivity"
+            android:exported="true" />
+
+        <service
+            android:name=".BookWallpaperService"
+            android:exported="true"
+            android:label="@string/wp_book_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper_book" />
+        </service>
+
         <!-- Only used so Android lets the wallpaper read the current song (media sessions) -->
         <service
             android:name=".MediaListenerService"

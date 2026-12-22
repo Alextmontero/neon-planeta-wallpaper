@@ -61,6 +61,24 @@ object Catalog {
             service = CatWallpaperService::class.java,
             settings = CatSettingsActivity::class.java,
         ),
+        WallpaperStyle(
+            id = "lluvia",
+            name = "Lluvia en la ventana",
+            tagline = "Tus widgets, escritos en el vaho",
+            preview = R.drawable.rain_thumb,
+            accent = 0xFF8FC4E8.toInt(),
+            service = RainWallpaperService::class.java,
+            settings = RainSettingsActivity::class.java,
+        ),
+        WallpaperStyle(
+            id = "libro",
+            name = "El libro desplegable",
+            tagline = "Pasa la página y la escena se levanta",
+            preview = R.drawable.book_thumb,
+            accent = 0xFFE0693F.toInt(),
+            service = BookWallpaperService::class.java,
+            settings = BookSettingsActivity::class.java,
+        ),
     )
 
     fun isActive(ctx: Context, s: WallpaperStyle): Boolean = try {

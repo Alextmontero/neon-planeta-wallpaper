@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 
 /**
@@ -65,6 +66,8 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     protected abstract fun draw()
     /** Nothing moves and nothing will by itself. */
     protected abstract fun still(): Boolean
+    /** A page has just been painted; still on the painter's thread. */
+    protected open fun painted(next: Boolean, page: Bitmap) {}
     /** A touch on the scene itself, on the GL thread. */
     protected open fun touched(x: Float, y: Float) {}
 
@@ -117,6 +120,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
             s.bmp.eraseColor(0)
             draw(Canvas(s.bmp))
             s.tag = tag
+            painted(next, s.bmp)
             val small = Bitmap.createScaledBitmap(s.bmp, 16, 16, true)
             var r = 0.0; var g = 0.0; var b = 0.0
             for (y in 0 until 16) for (x in 0 until 16) {
@@ -198,6 +202,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     }
 
     private var setupMs = 0L
+    private var paceN = 0; private var paceMs = 0f
 
     protected fun note(s: String) { Log.w(TAG, "$dir: $s"); if (trouble.length < 3000) trouble.append("- ").append(s.trim().take(700)).append('\n') }
 
@@ -210,7 +215,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     }
 
     private fun report() {
-        val s = "Fondo: $dir, app ${BuildInfo.version(ctx)}\nMóvil: ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\nGráfica: ${G.glGetString(G.GL_RENDERER)}\n${G.glGetString(G.GL_VERSION)}\n$eglInfo ${sw}x$sh, preparado en $setupMs ms, ${if (ready) "funciona" else "NO funciona"}\n" +
+        val s = "Fondo: $dir, app ${BuildInfo.version(ctx)}\nMóvil: ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\nGráfica: ${G.glGetString(G.GL_RENDERER)}\n${G.glGetString(G.GL_VERSION)}\n$eglInfo ${sw}x$sh, preparado en $setupMs ms, ${if (paceN > 100) "%.0f fps en movimiento, ".format(1000f / paceMs) else ""}${if (ready) "funciona" else "NO funciona"}\n" +
             (if (trouble.isEmpty()) "Sin fallos" else trouble.toString())
         Prefs.of(ctx).edit().putString("report_$dir", s).apply()
     }
@@ -269,6 +274,11 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     private fun frame() {
         val now = frameNs
         val dt = if (lastNs == 0L || now <= lastNs) 1f / 60f else ((now - lastNs) / 1e9f).coerceAtMost(0.05f)
+        // how well it keeps up when something moves, for the report
+        if (lively && lastNs != 0L && now > lastNs) {
+            val ms = (now - lastNs) / 1e6f
+            if (ms < 200f) { paceN++; paceMs += (ms - paceMs) / min(paceN, 240) ; if (paceN % 900 == 0) report() }
+        }
         lastNs = now
         time += dt
         G.glActiveTexture(G.GL_TEXTURE0)
