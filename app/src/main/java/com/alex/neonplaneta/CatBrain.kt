@@ -29,6 +29,14 @@ object Room {
     const val RUG_NEAR = 4.02f
 }
 
+/** Which part of the body starts a change of posture; the rest follows. */
+enum class Lead(val lag: FloatArray) {
+    //            head  chest  waist  loins  hips   feet   tail
+    HEAD(floatArrayOf(0.00f, 0.06f, 0.12f, 0.18f, 0.16f, 0.12f, 0.30f)),
+    HIPS(floatArrayOf(0.24f, 0.16f, 0.10f, 0.04f, 0.00f, 0.06f, 0.18f)),
+    CHEST(floatArrayOf(0.05f, 0.00f, 0.08f, 0.16f, 0.22f, 0.08f, 0.36f)),
+}
+
 enum class Place(val z: Float) { FLOOR(0f), BED(Room.BED_Z), LOW(Room.SHELF2), HIGH(Room.SHELF1) }
 
 /**
@@ -70,38 +78,58 @@ class CatBrain(seed: Int = 1) {
     private var phase = 0f
     private var target = Postures.SIT
     private var softness = 1.1f
-    private val now = Array(Pose.N) { Ease(Postures.SIT[it], 1.1f) }
+    private var lead = Lead.HEAD
+    private val now = Array(Pose.N) { Move(Postures.SIT[it]) }
+    private val goal = FloatArray(Pose.N) { Postures.SIT[it] }
+    private val due = FloatArray(Pose.N) { -1f }; private val lasts = FloatArray(Pose.N) { 1f }
+    private val chase = Array(Pose.N) { Ease(Postures.SIT[it], 1.1f) }; private var chasing = false
+    /** Moves the ground point under the body, forwards or back, while it changes posture. */
+    private val slide = Move(0f); private var slid = 0f
     private val pose = Pose()
     private val feet = Array(4) { CatBody.HOME[it] }
     private val fyaw = FloatArray(4) { yaw }
     private val fpitch = FloatArray(4)
     private val from = Array(4) { V3(0f, 0f, 0f) }
-    private val fromYaw = FloatArray(4)
+    private val fromYaw = FloatArray(4); private val fromPitch = FloatArray(4)
     private val swing = FloatArray(4) { -1f }          // time since lift-off, or -1 when planted
     private val swingFor = FloatArray(4) { 0.2f }
+    private val stepX = FloatArray(4); private val stepY = FloatArray(4); private val stepH = FloatArray(4) { 1f }   // no two steps are alike
+    /** Where the posture wants each foot; it does not change from one moment to the next. */
+    private val spot = Array(8) { Ease(Postures.SIT[Pose.foot(it / 2, it % 2)], 2.6f) }
+    private var nextStep = 0f
+    private var freeFor = 0f
     private var free = false                           // feet follow the body (lying down, in the air)
     private var air = false
     private var time = 0f
     private var sway = 0f
     private var hurry = false
+    /** The body thrown by a jump or sinking after a landing, over the point where it stands. */
+    private var boost = V3(0f, 0f, 0f); private var boostV = V3(0f, 0f, 0f); private var thrown = false
 
     // ---- attention
     private var lookAt: V3? = null                     // a point of the room (cat centimetres)
-    private val headY = Ease(0f, 1.5f); private val headP = Ease(0f, 1.5f); private val headR = Ease(0f, 1.0f)
+    private var intent: V3? = null                     // where it is about to go
+    private val headY = Move(0f); private val headP = Move(0f); private val headR = Move(0f)
+    private var turnBy = 0f; private var replan = -1f
+    private var lastYaw = yaw / CatBody.D; private var lastHY = 0f; private var lastHP = 0f
+    private val share = Ease(0f, 0.8f)
     private var tilt = 0f
     private var shut = 0f                              // eyes closed on purpose
     private var blink = -1f; private var nextBlink = 2f; private var slow = false
     private val lid = Ease(0f, 6f)
-    private val earTo = FloatArray(2); private val earE = Array(2) { Ease(0f, 5f) }; private var nextEar = 1f
-    private var bob = 0f
-    private var paw = -1; private val pawTo = FloatArray(3); private val pawK = Ease(0f, 3.2f); private var pawPitch = 0f
-    private var dig = 0f
+    private val earTo = FloatArray(2); private val earE = Array(2) { Move(0f) }; private var nextEar = 1f
+    private var licks = 0f; private var lickAt = 0f; private var lickHz = 2.7f; private val lickK = Ease(0f, 2.5f)
+    private var paw = -1; private val pawTo = Array(3) { Move(0f) }; private val pawK = Move(0f); private var pawPitch = 0f
+    private var dig = 0f; private val digK = Ease(0f, 3.5f)
+    private var wiggle = 0f; private val wiggleK = Ease(0f, 3f)
+    private var sigh = 0f
+    private val nod = Loose(2.3f, 0.32f); private val sag = Loose(2.8f, 0.36f)
 
     private var life: Iterator<Unit> = iterator { wake() }
 
     init { plant() }
 
-    private fun plant() { for (i in 0..3) { feet[i] = home(i, 0f); fyaw[i] = yaw; swing[i] = -1f } }
+    private fun plant() { for (i in 0..7) { spot[i].x = target[Pose.foot(i / 2, i % 2)]; spot[i].v = 0f }; for (i in 0..3) { feet[i] = home(i, 0f); fyaw[i] = yaw; swing[i] = -1f } }
 
     // ================================================================= asked from outside
 
@@ -112,7 +140,8 @@ class CatBrain(seed: Int = 1) {
     fun settle() {
         hurry = false; wave = -1f; waveDone = false; dig = 0f; paw = -1
         place = Place.FLOOR; at = V3(0f, 5.76f * U, 0f); yaw = (-PI / 2).toFloat(); wantYaw = yaw; want = null; speed = 0f; free = false; air = false
-        target = Postures.SIT; for (i in 0 until Pose.N) { now[i].x = target[i]; now[i].v = 0f; pose[i] = target[i] }
+        target = Postures.SIT; for (i in 0 until Pose.N) { now[i].set(target[i]); goal[i] = target[i]; due[i] = -1f; pose[i] = target[i] }
+        chasing = false; slide.set(0f); slid = 0f; boost = V3(0f, 0f, 0f); boostV = boost; thrown = false; intent = null; licks = 0f; wiggle = 0f; turn = 0f; push = 0f; lastYaw = yaw / D; headY.set(0f); headP.set(0f)
         plant(); life = iterator { idle() }
     }
 
@@ -127,17 +156,26 @@ class CatBrain(seed: Int = 1) {
     // ================================================================= script words
 
     private suspend fun SequenceScope<Unit>.rest(sec: Float) { val end = time + sec; while (time < end) yield(Unit) }
-    private suspend fun SequenceScope<Unit>.hold(p: Pose, soft: Float = 1.1f, sec: Float = 0.8f) { target = p; softness = soft; rest(sec / pace) }
+    private suspend fun SequenceScope<Unit>.hold(p: Pose, soft: Float = 1.1f, sec: Float = 0.8f, first: Lead = Lead.HEAD) { target = p; softness = soft; lead = first; rest(sec / pace) }
+    /** A while that is never the same: mostly short, sometimes long. */
+    private fun about(sec: Float): Float { val a = rnd.nextFloat() * rnd.nextFloat(); return sec * (0.55f + 1.5f * a) }
+    private fun around(k: Float) = (rnd.nextFloat() * 2 - 1) * k
+    private fun toward(a: Float, far: Float = 60f, high: Float = 14f) = V3(at.x + cos(a) * far, at.y + sin(a) * far, at.z + high)
+    private fun glide(by: Float, sec: Float) { slide.set(0f); slid = 0f; slide.go(by, sec) }
 
     private suspend fun SequenceScope<Unit>.goTo(x: Float, y: Float, quick: Boolean = false) {
         val g = V3(x * U, y * U, at.z)
         if (hypot(g.x - at.x, g.y - at.y) < 3f) return
-        free = false; fast = quick; want = g
-        target = if (quick) Postures.TROT else Postures.WALK; softness = 1.6f
+        free = false
+        // first it looks where it is going, then the body follows
+        intent = V3(g.x, g.y, at.z + 6f)
+        if (!quick && !hurry) rest(0.12f + rnd.nextFloat() * 0.30f)
+        fast = quick; want = g
+        target = if (quick) Postures.TROT else Postures.WALK; softness = if (quick) 1.8f else 1.25f; lead = Lead.CHEST
         var guard = 0f
-        while (want != null && guard < 12f) { yield(Unit); guard += 1 / 60f }
-        want = null
-        target = Postures.STAND
+        while (want != null && guard < 12f) { yield(Unit); guard += dtNow }
+        want = null; intent = null
+        target = Postures.STAND; softness = 1.1f; lead = Lead.HIPS
     }
 
     private suspend fun SequenceScope<Unit>.face(a: Float, within: Float = 0.12f) {
@@ -145,8 +183,17 @@ class CatBrain(seed: Int = 1) {
         // turn by the side that shows its face to us
         var g = a; while (g - yaw > PI) g -= (2 * PI).toFloat(); while (g - yaw < -PI) g += (2 * PI).toFloat()
         if (abs(g - yaw) > 2.4f) { val mid = (yaw + g) / 2; if (sin(mid) > 0.2f) g += if (g > yaw) -(2 * PI).toFloat() else (2 * PI).toFloat() }
+        if (abs(g - yaw) > 0.5f && lookAt == null) { intent = toward(g); if (!hurry) rest(0.10f + rnd.nextFloat() * 0.18f) }
         wantYaw = g
-        while (abs(wantYaw - yaw) > within) yield(Unit)
+        var guard = 0f
+        while (abs(wantYaw - yaw) > within && guard < 6f) { yield(Unit); guard += dtNow }
+        intent = null
+    }
+
+    /** Sits down where it stands: the hips go first, the front paws step back to meet them. */
+    private suspend fun SequenceScope<Unit>.sit(calm: Float = 0.85f) {
+        if (target !== Postures.SIT && place != Place.BED) glide(-4.2f, 0.95f / calm)
+        hold(Postures.SIT, calm, 1.15f / calm, Lead.HIPS)
     }
 
     private fun ease(k: Float): Float { val x = k.coerceIn(0f, 1f); return x * x * (3 - 2 * x) }
@@ -160,20 +207,34 @@ class CatBrain(seed: Int = 1) {
         if (far > 12f) face(dir)
         lookAt = goal
         val up = goal.z - at.z
+        if (!hop && !hurry) {
+            // it measures the distance: a look, a lower one, and the hips find their footing
+            hold(Postures.STAND.with(Pose.NK to -4f, Pose.PZ to 19f, Pose.HP to 8f), 1.3f, 0.30f + rnd.nextFloat() * 0.35f)
+            if (rnd.nextFloat() < 0.5f) hold(Postures.STAND.with(Pose.NK to 10f, Pose.PZ to 20f), 1.5f, 0.35f)
+        }
         hold(if (hop) Postures.CROUCH.mix(Postures.STAND, 0.55f) else if (up < 0) Postures.CROUCH.with(Pose.PP to -12f, Pose.PZ to 15f, Pose.HP to -34f) else Postures.CROUCH.with(Pose.PP to 14f, Pose.HP to 34f), 2.4f, if (hop) 0.12f else 0.26f)
-        if (!hop && !hurry) rest(0.12f)
-        val a = at; val y0 = yaw
+        if (!hop && !hurry) { wiggle = 1f; rest(0.35f + rnd.nextFloat() * 0.45f); wiggle = 0f; rest(0.10f) }
+        val y0 = yaw
+        var a = at
         val rise = max(goal.z, a.z) + (if (hop) 7f else if (up > 0) 7f else 5f) - min(a.z, goal.z)
         val peak = (rise + min(a.z, goal.z))
         val T = (if (hop) 0.30f else 0.36f + abs(up) * 0.0022f + far * 0.0016f) / (0.6f + 0.4f * pace)
         // time of the apex: as in free fall
         val h1 = sqrt(max(0.5f, peak - a.z)); val h2 = sqrt(max(0.5f, peak - goal.z)); val ta = h1 / (h1 + h2)
+        // the push: the legs throw the body while the paws are still down
+        val up0 = 2f * (peak - a.z).coerceAtLeast(0.5f) / (ta * T)
+        val go = V3((goal.x - a.x) / T, (goal.y - a.y) / T, up0)
+        val throwFor = min(0.10f, 2f * 9f / go.len())
+        var q0 = 0f
+        target = Postures.STAND.with(Pose.PP to (if (hop) 10f else if (up < 0) -14f else 30f), Pose.HP to 10f); softness = 4.5f; lead = Lead.CHEST
+        while (q0 < throwFor) { q0 = min(throwFor, q0 + dtNow); boost = go * (q0 * q0 / (2 * throwFor)); boostV = go * (q0 / throwFor); thrown = true; yield(Unit) }
+        thrown = false; at = at + boost; boost = V3(0f, 0f, 0f); boostV = boost; a = at
         free = true; air = true; softness = 5f
         var u = 0f
         while (u < 1f) {
             u = min(1f, u + dtNow / T)
             val z = if (u < ta) { val q = 1 - u / ta; peak - (peak - a.z) * q * q } else { val q = (u - ta) / (1 - ta); peak - (peak - goal.z) * q * q }
-            at = V3(a.x + (goal.x - a.x) * u, a.y + (goal.y - a.y) * u - sin(u * PI.toFloat()) * out * U, z)
+            at = V3(a.x + (goal.x - a.x) * u, a.y + (goal.y - a.y) * u - sin(u * PI.toFloat()).let { it * it } * out * U, z)
             yaw = y0
             val vz = if (u < ta) 1 - u / ta else -(u - ta) / (1 - ta)
             val lean = if (hop) 14f else 38f
@@ -183,12 +244,18 @@ class CatBrain(seed: Int = 1) {
                 Pose.foot(2, 0) to -19f - 9f * open + 7f * u, Pose.foot(3, 0) to -20f - 9f * open + 7f * u, Pose.foot(2, 2) to 5f * open, Pose.foot(3, 2) to 5f * open, Pose.foot(2, 3) to 50f * (1 - u), Pose.foot(3, 3) to 50f * (1 - u))
             yield(Unit)
         }
+        // what is left of the fall goes into the legs
+        val fall = 2f * (peak - goal.z).coerceAtLeast(0.5f) / ((1 - ta) * T)
+        boost = at - goal; boostV = V3((goal.x - a.x) / T * 0.8f, (goal.y - a.y) / T * 0.8f, -fall)
         at = goal; place = to
         air = false; free = false
-        plant()
+        // the front paws take the ground first, the hind ones arrive right behind
+        for (i in 0..3) { val h = home(i, 0f); val q = feet[i]
+            if (i < 2) { val k = if (hypot(h.x - q.x, h.y - q.y) < 4f) 0f else 0.6f; feet[i] = V3(q.x + (h.x - q.x) * k, q.y + (h.y - q.y) * k, at.z); val e = home(i, 0f); if (at.z > 1f) feet[i] = V3(feet[i].x, e.y, at.z); fyaw[i] = yaw; swing[i] = -1f }
+            else { lift(i, if (hop) 0.12f else 0.10f + 0.03f * (i - 2)); stepH[i] = 0.4f } }
         lookAt = null
         // the legs take the weight
-        target = Postures.STAND.with(Pose.PZ to if (hop) 16f else 13.5f, Pose.PP to if (up < 0) -7f else 2f, Pose.B3 to 5f, Pose.HP to -4f); softness = 4.2f
+        target = Postures.STAND.with(Pose.PZ to if (hop) 18f else 17f, Pose.PP to if (up < 0) -7f else 2f, Pose.B3 to 5f, Pose.HP to -4f); softness = 4.2f
         rest(0.09f)
         target = Postures.STAND; softness = 2.0f
         rest(if (hurry) 0.06f else 0.22f)
@@ -211,13 +278,25 @@ class CatBrain(seed: Int = 1) {
     }
 
     private suspend fun SequenceScope<Unit>.getUp() {
-        shut = 0f; tilt = 0f; paw = -1
-        if (target === Postures.CURL || target === Postures.LOAF || target === Postures.LIE) { hold(Postures.CROUCH.with(Pose.PZ to 14f), if (hurry) 3.2f else 1.3f, if (hurry) 0.22f else 0.7f); free = false; plantNear() }
-        target = Postures.STAND; softness = if (hurry) 3f else 1.5f
-        rest(if (hurry) 0.10f else 0.5f)
+        shut = 0f; tilt = 0f; paw = -1; licks = 0f
+        val low = target === Postures.CURL || target === Postures.LOAF || target === Postures.LIE
+        val sat = target === Postures.SIT
+        if (low) {
+            // head up, then the front, then the rump
+            if (!hurry) hold(target.with(Pose.NK to 8f, Pose.HP to 0f, Pose.HY to 0f, Pose.HR to 0f, Pose.HOLD to 1f, Pose.LID to 0f), 0.9f, 0.55f)
+            free = false; plantNear()
+            hold(Postures.CROUCH.with(Pose.PZ to 13f, Pose.PP to 12f), if (hurry) 3.2f else 1.15f, if (hurry) 0.20f else 0.55f, Lead.CHEST)
+        }
+        if (sat && !hurry) {
+            // the weight goes forwards over the front paws before the rump leaves the floor
+            glide(4.5f, 0.75f)
+            hold(Postures.SIT.with(Pose.PX to -7.6f, Pose.PZ to 9.6f, Pose.PP to 40f, Pose.NK to -10f), 1.8f, 0.22f, Lead.HEAD)
+        }
+        target = Postures.STAND; softness = if (hurry) 3f else 1.25f; lead = Lead.CHEST
+        rest(if (hurry) 0.10f else 0.62f)
     }
 
-    private fun plantNear() { for (i in 0..3) { feet[i] = V3(feet[i].x, feet[i].y, at.z); swing[i] = -1f } }
+    private fun plantNear() { for (i in 0..3) { lift(i, if (hurry) 0.12f else 0.20f + 0.06f * i); stepH[i] = 0.5f } }
 
     // ================================================================= scenes
 
@@ -228,7 +307,7 @@ class CatBrain(seed: Int = 1) {
         reach(Place.FLOOR)
         lookAt = V3(0f, 5.2f * U, 0f)
         val gx = (rnd.nextFloat() - 0.5f) * 0.16f
-        goTo(gx, 5.745f, true)
+        goTo(gx, 5.705f, true)
         face((-PI / 2).toFloat(), 0.25f)
         hold(Postures.CROUCH.with(Pose.HP to -30f, Pose.PZ to 15.5f, Pose.PP to -10f, Pose.TP to 35f, Pose.TW_ to 2f), 2.6f, 0.20f)
         dig = 0.001f
@@ -239,9 +318,11 @@ class CatBrain(seed: Int = 1) {
         target = Postures.STAND.with(Pose.PZ to 18f, Pose.HP to -22f); softness = 2.2f
         while (wave >= 0f) yield(Unit)
         hurry = false
-        hold(Postures.SIT, 1.3f, 1.0f)
-        lookAt = V3(0f, 4.9f * U, 0f); rest(1.1f)
-        lookAt = eye(); rest(0.9f)
+        rest(0.35f)
+        lookAt = V3(around(0.15f) * U, 4.9f * U, 0f)
+        sit(0.95f)
+        rest(0.5f + rnd.nextFloat() * 0.8f)
+        lookAt = eye(); rest(0.7f + rnd.nextFloat() * 0.6f)
         if (rnd.nextFloat() < 0.6f) { slow = true; blink = 0f }
         rest(1.6f)
         idle()
@@ -269,51 +350,91 @@ class CatBrain(seed: Int = 1) {
 
     private suspend fun SequenceScope<Unit>.sitAround(sec: Float) {
         if (place == Place.BED) reach(Place.FLOOR)
-        else if (place == Place.FLOOR && rnd.nextFloat() < 0.5f) { getUp(); goTo(-0.12f + rnd.nextFloat() * 0.36f, 5.70f + rnd.nextFloat() * 0.06f) }
+        else if (place == Place.FLOOR && rnd.nextFloat() < 0.5f) { getUp(); goTo(-0.12f + rnd.nextFloat() * 0.36f, 5.65f + rnd.nextFloat() * 0.06f) }
         // three quarters towards us, always
-        face((-PI / 2).toFloat() + (rnd.nextFloat() - 0.5f) * (if (place == Place.FLOOR) 1.5f else 1.1f), 0.15f)
-        hold(Postures.SIT, 0.9f, 1.4f)
+        if (place == Place.FLOOR) face((-PI / 2).toFloat() + (rnd.nextFloat() - 0.5f) * 1.5f, 0.15f)
+        else { val a = 0.62f + around(0.14f); face(if (cos(yaw) > 0) -a else -PI.toFloat() + a, 0.15f) }      // along the shelf: across it there is no room
+        sit(0.80f)
         val end = time + sec
         while (time < end) {
             val r = rnd.nextFloat()
             when {
-                r < 0.22f -> groom()
-                r < 0.50f -> { lookAt = eye(); tilt = if (rnd.nextFloat() < 0.4f) (rnd.nextFloat() - 0.5f) * 30f else 0f; if (rnd.nextFloat() < 0.4f) { slow = true; blink = 0f }; rest(1.5f + rnd.nextFloat() * 3f); tilt = 0f }
-                else -> { lookAt = V3((rnd.nextFloat() - 0.5f) * 2.2f * U, (4.4f + rnd.nextFloat() * 1.4f) * U, rnd.nextFloat() * 0.9f * U); rest(1.2f + rnd.nextFloat() * 2.6f) }
+                r < 0.20f -> groom()
+                r < 0.34f -> shuffle()
+                r < 0.58f -> {
+                    lookAt = eye(); rest(about(1.6f))
+                    if (rnd.nextFloat() < 0.4f) { tilt = (if (rnd.nextBoolean()) 1f else -1f) * (8f + rnd.nextFloat() * 10f); rest(about(1.5f)); tilt = 0f }
+                    if (rnd.nextFloat() < 0.45f) { slow = true; blink = 0f; rest(1.9f) }
+                    rest(about(1.4f))
+                }
+                r < 0.68f -> { lookAt = null; rest(about(2.5f)) }
+                else -> repeat(1 + rnd.nextInt(3)) {
+                    // something over there: a look, and often another one close by
+                    val p = V3(around(1.1f) * U, (4.4f + rnd.nextFloat() * 1.4f) * U, rnd.nextFloat() * 0.9f * U)
+                    lookAt = p; if (rnd.nextFloat() < 0.5f) { earTo[0] = 0.9f; earTo[1] = 0.8f; nextEar = 0f }
+                    rest(about(1.1f))
+                    if (rnd.nextFloat() < 0.5f) { lookAt = V3(p.x + around(12f), p.y + around(12f), max(0f, p.z + around(9f))); rest(about(0.9f)) }
+                }
             }
         }
         lookAt = null
     }
+
+    /** Gets comfortable: a paw is lifted and put down again, the weight changes side. */
+    private suspend fun SequenceScope<Unit>.shuffle() {
+        val i = rnd.nextInt(2)
+        lift(i, 0.26f + rnd.nextFloat() * 0.10f); stepX[i] = around(1.3f); stepY[i] = around(0.8f); stepH[i] = 0.55f
+        lean = around(1f)
+        rest(0.35f + rnd.nextFloat() * 0.3f)
+        if (rnd.nextBoolean()) { val j = 1 - i; lift(j, 0.26f + rnd.nextFloat() * 0.10f); stepX[j] = around(1.0f); stepY[j] = around(0.6f); stepH[j] = 0.5f; rest(0.5f) }
+        rest(about(0.9f))
+    }
+    private var lean = 0f; private val leanE = Ease(0f, 0.7f)
+
+    private fun pawGo(x: Float, y: Float, z: Float, sec: Float) { if (pawK.x < 0.03f) { pawTo[0].set(x); pawTo[1].set(y); pawTo[2].set(z) } else { pawTo[0].go(x, sec); pawTo[1].go(y, sec); pawTo[2].go(z, sec) } }
 
     /** Licks a front paw and draws it over the cheek. */
     private suspend fun SequenceScope<Unit>.groom() {
         lookAt = null
         val side = if (rnd.nextBoolean()) 0 else 1
         val s = if (side == 0) 1f else -1f
-        paw = side; pawPitch = 62f
-        shut = 0.55f
-        target = Postures.SIT.with(Pose.HP to -26f, Pose.HY to s * 10f, Pose.NK to -8f, Pose.PR to -s * 3f); softness = 1.4f
-        val n = 3 + rnd.nextInt(3)
-        repeat(n) { k ->
-            pawTo[0] = 6.6f; pawTo[1] = s * 0.9f; pawTo[2] = -4.6f; pawPitch = 38f
-            repeat(3) { bob = 1f; rest(0.17f); bob = 0f; rest(0.19f) }
-            if (k > 0) {
-                target = target.with(Pose.HR to s * 16f, Pose.HP to -20f, Pose.HY to -s * 6f)
-                pawPitch = 72f
-                repeat(2) { pawTo[0] = 1.6f; pawTo[1] = s * 5.0f; pawTo[2] = 0.6f; rest(0.34f); pawTo[0] = 5.4f; pawTo[1] = s * 3.6f; pawTo[2] = -4.0f; rest(0.32f) }
-                target = target.with(Pose.HR to 0f, Pose.HP to -26f, Pose.HY to s * 10f)
+        // the weight goes to the other paw, then this one comes up while the head comes down to it
+        lean = -s * 0.9f; rest(0.25f)
+        val lick = Postures.SIT.with(Pose.HP to -26f, Pose.HY to s * 10f, Pose.NK to -8f, Pose.PR to -s * 3f)
+        target = lick; softness = 1.15f; lead = Lead.HEAD
+        pawPitch = 38f; pawGo(6.6f, s * 0.9f, -4.6f, 0.3f)
+        rest(0.12f); paw = side; pawK.go(1f, 0.55f)
+        rest(0.30f); shut = 0.55f; rest(0.25f)
+        repeat(3 + rnd.nextInt(3)) { k ->
+            pawPitch = 38f; pawGo(6.6f + around(0.3f), s * (0.7f + rnd.nextFloat() * 0.6f), -4.6f + around(0.4f), 0.34f)
+            if (k > 0) rest(0.22f)
+            lickHz = 2.3f + rnd.nextFloat() * 0.8f; licks = 0.8f + rnd.nextFloat() * 0.4f
+            rest((2 + rnd.nextInt(4)) / lickHz); licks = 0f
+            rest(0.08f + rnd.nextFloat() * 0.25f)
+            if (k > 0) repeat(1 + rnd.nextInt(3)) { q ->
+                // from behind the ear, over the eye, down to the mouth; the head leans into it
+                target = lick.with(Pose.HR to s * (15f + around(4f)), Pose.HP to -17f + around(4f), Pose.HY to -s * 7f, Pose.NK to -4f); softness = 2.0f
+                pawPitch = 74f; pawGo(1.2f + around(0.5f), s * (5.2f + around(0.3f)), 1.6f + around(0.6f), if (q == 0) 0.40f else 0.30f); rest(if (q == 0) 0.40f else 0.30f)
+                target = lick.with(Pose.HR to s * 5f, Pose.HP to -27f + around(3f), Pose.HY to s * 6f)
+                val t = 0.36f + rnd.nextFloat() * 0.16f; pawGo(5.5f, s * 3.4f, -4.1f, t); rest(t * 0.92f)
             }
+            target = lick
         }
-        paw = -1; shut = 0f
-        hold(Postures.SIT, 1.1f, 0.9f)
+        shut = 0f; paw = -1; pawK.go(0f, 0.50f); lean = 0f
+        rest(0.18f)
+        hold(Postures.SIT, 0.95f, 0.9f, Lead.HEAD)
     }
 
     private suspend fun SequenceScope<Unit>.stretch() {
         getUp()
         face(if (rnd.nextBoolean()) -0.35f else (-PI + 0.35).toFloat())
-        hold(Postures.STRETCH, 0.75f, 1.9f)
-        hold(Postures.STRETCH.with(Pose.B1 to -2f, Pose.PZ to 21f, Pose.EAR to 20f, Pose.LID to 1f), 0.8f, 0.8f)
-        hold(Postures.STAND.with(Pose.PX to -11f), 0.9f, 0.9f)
+        // the front paws walk out, the chest sinks between them, and at the end it trembles a little
+        hold(Postures.STRETCH.with(Pose.PP to -14f, Pose.PZ to 19.5f, Pose.B3 to 6f), 0.95f, 0.75f, Lead.CHEST)
+        hold(Postures.STRETCH, 0.70f, 1.5f, Lead.CHEST)
+        hold(Postures.STRETCH.with(Pose.B1 to -2f, Pose.PZ to 21.4f, Pose.PP to -30f, Pose.EAR to 20f, Pose.LID to 1f), 0.75f, 1.1f, Lead.HIPS)
+        // then forwards, one hind leg after the other
+        hold(Postures.STAND.with(Pose.PX to -10.5f, Pose.PZ to 20.2f, Pose.NK to 12f, Pose.HP to 12f, Pose.B2 to 6f), 0.80f, 1.1f, Lead.HEAD)
+        hold(Postures.STAND, 0.9f, 0.7f, Lead.HEAD)
     }
 
     private suspend fun SequenceScope<Unit>.nap(sec: Float) {
@@ -321,11 +442,15 @@ class CatBrain(seed: Int = 1) {
         // round and round before lying down
         face(-0.4f, 0.4f); if (!hurry) face(-2.4f, 0.4f)
         face(1.5f, 0.2f)
-        hold(Postures.CROUCH.with(Pose.PZ to 10f), 0.9f, 0.7f)
+        lookAt = toward(yaw + 0.6f, 25f, 0f); rest(0.4f + rnd.nextFloat() * 0.5f)
+        hold(Postures.CROUCH.with(Pose.PZ to 10f, Pose.HP to -22f), 0.75f, 0.85f, Lead.HIPS)
+        // down on one hip, and only then it winds up; the head is the last to settle
         free = true; lookAt = null
-        target = Postures.CURL; softness = 0.55f
-        rest(1.2f); shut = 1f
-        rest(sec)
+        hold(Postures.CROUCH.mix(Postures.CURL, 0.45f).with(Pose.HP to -14f, Pose.HOLD to 0.8f, Pose.LID to 0.3f), 0.70f, 0.9f, Lead.HIPS)
+        target = Postures.CURL; softness = 0.48f; lead = Lead.HIPS
+        rest(1.6f); shut = 0.7f; rest(1.0f); sigh = 1f; rest(1.4f); shut = 1f
+        val end = time + sec
+        while (time < end) { rest(6f + rnd.nextFloat() * 14f); if (rnd.nextFloat() < 0.35f) { body.flick = around(16f); body.flickAt = time; body.flickFrom = 4 } else if (rnd.nextFloat() < 0.3f) sigh = 1f }
         // wakes up little by little
         shut = 0.5f; rest(1.4f); shut = 0f
         getUp()
@@ -342,9 +467,12 @@ class CatBrain(seed: Int = 1) {
     }
 
     private suspend fun SequenceScope<Unit>.loafHere(sec: Float) {
-        hold(Postures.CROUCH.with(Pose.PZ to 9f), 0.9f, 0.7f)
+        // elbows first, then the rump
+        hold(Postures.CROUCH.with(Pose.PZ to 12f, Pose.PP to -8f, Pose.HP to -12f), 0.85f, 0.65f, Lead.CHEST)
+        hold(Postures.CROUCH.with(Pose.PZ to 8.5f), 0.95f, 0.55f, Lead.HIPS)
         free = true
-        target = if (rnd.nextFloat() < 0.4f) Postures.LIE else Postures.LOAF; softness = 0.7f
+        target = if (rnd.nextFloat() < 0.4f) Postures.LIE else Postures.LOAF; softness = 0.62f; lead = Lead.HIPS
+        rest(1.4f); sigh = 1f
         val end = time + sec
         while (time < end) {
             rest(2f + rnd.nextFloat() * 5f)
@@ -389,10 +517,58 @@ class CatBrain(seed: Int = 1) {
         if (life.hasNext()) life.next() else life = iterator { idle() }
         if (wave >= 0f) { wave += dt / 1.05f * pace; if (wave >= 1f) { wave = -1f; waveDone = true } }
         walk(dt)
+        freeFor = if (free) freeFor + dt else 0f
         if (!free) steps(dt)
+        posture(dt)
         carry(dt)
-        moving = air || speed > 1f || swing.any { it >= 0f } || wave >= 0f || hurry
+        stir(dt)
     }
+
+    /** Anything that the eye would follow asks for the full frame rate. */
+    private val before = FloatArray(64); private var stirred = 0f
+    private fun stir(dt: Float) {
+        val b = body.balls; var top = 0f
+        for (i in 0 until 16) { val q = i * 4; top = max(top, abs(b[q] - before[q]) + abs(b[q + 1] - before[q + 1]) + abs(b[q + 2] - before[q + 2])) }
+        b.copyInto(before)
+        stirred = if (top / dt > 0.016f || abs(headY.v) > 5f || abs(headP.v) > 5f || abs(headR.v) > 5f) 0.35f else stirred - dt
+        moving = air || wave >= 0f || hurry || stirred > 0f
+    }
+
+    private fun group(i: Int) = when (i) {
+        Pose.NK, Pose.HP, Pose.HY, Pose.HR, Pose.HOLD, Pose.EAR, Pose.LID -> 0
+        Pose.B3, Pose.S3 -> 1
+        Pose.B2, Pose.S2, Pose.TW -> 2
+        Pose.B1, Pose.S1 -> 3
+        in Pose.PX..Pose.PYAW -> 4
+        in Pose.TP..Pose.TW_ -> 6
+        else -> 5
+    }
+    private val span = floatArrayOf(0.85f, 1f, 1f, 1f, 1f, 0.9f, 1.5f)
+
+    /** From one posture to the next: each part sets off at its own moment and takes its own time. */
+    private fun posture(dt: Float) {
+        val soft = softness * (0.6f + 0.4f * pace)
+        if (air) {
+            // in the air the posture is told frame by frame
+            if (!chasing) { chasing = true; for (i in 0 until Pose.N) { chase[i].x = now[i].x; chase[i].v = now[i].v } }
+            for (i in 0 until Pose.N) pose[i] = chase[i].to(target[i], dt, soft / 1.1f)
+            return
+        }
+        val base = 0.98f / soft
+        val landing = chasing
+        if (chasing) { chasing = false; for (i in 0 until Pose.N) { now[i].set(chase[i].x, chase[i].v); goal[i] = target[i]; now[i].go(target[i], base); due[i] = -1f } }
+        for (i in 0 until Pose.N) {
+            if (!landing && abs(target[i] - goal[i]) > 1e-3f) {
+                goal[i] = target[i]; val g = group(i)
+                due[i] = time + lead.lag[g] * base; lasts[i] = base * span[g] * (0.88f + rnd.nextFloat() * 0.24f)
+            }
+            if (due[i] >= 0f && time >= due[i]) { now[i].go(goal[i], lasts[i]); due[i] = -1f }
+            pose[i] = now[i].step(dt)
+        }
+    }
+
+    private var turn = 0f                              // how fast it is turning
+    private var push = 0f                              // forward acceleration
 
     /** Heading, speed and the clock of the gait. */
     private fun walk(dt: Float) {
@@ -401,36 +577,48 @@ class CatBrain(seed: Int = 1) {
         var v = 0f
         if (g != null) {
             val dx = g.x - at.x; val dy = g.y - at.y; val d = hypot(dx, dy)
-            val top = (if (fast) 104f else 44f) * (0.55f + 0.45f * pace)
-            if (d < (if (fast) 5f else 2.5f)) { want = null; wantYaw = yaw }
+            val top = (if (fast) 104f else 55f) * (0.55f + 0.45f * pace)
+            if (d < (if (fast) 4f else 1.6f)) { want = null; wantYaw = yaw }
             else {
                 turnTo = atan2(dy, dx)
                 while (turnTo - yaw > PI) turnTo -= (2 * PI).toFloat(); while (turnTo - yaw < -PI) turnTo += (2 * PI).toFloat()
                 if (abs(turnTo - yaw) > 2.4f && sin((yaw + turnTo) / 2) > 0.2f) turnTo += if (turnTo > yaw) -(2 * PI).toFloat() else (2 * PI).toFloat()
+                if (d < 7f) turnTo = yaw + (turnTo - yaw).coerceIn(-0.25f, 0.25f)
                 wantYaw = turnTo
-                val ahead = max(0f, cos(turnTo - yaw))
-                v = min(top, d * 2.6f + 8f) * (if (abs(turnTo - yaw) > 1.0f) 0.04f else ahead)
+                // it sets off while still turning, and brakes in time
+                val e = abs(turnTo - yaw); val ahead = if (e > 1.5f) 0f else { val c = max(0f, cos(e)); c * c }
+                v = min(top, sqrt(2f * (if (fast) 330f else 78f) * d) * 0.92f + 3f) * ahead
             }
         }
-        if (air) { speed = 0f; return }
-        speed += (v - speed) * min(1f, dt * (if (v > speed) 5f else 8f))
+        if (air) { speed = 0f; push = 0f; turn = 0f; lag(dt); return }
+        val most = if (fast || hurry) 520f else 115f
+        val a = ((v - speed) * (if (fast || hurry) 9f else 5f)).coerceIn(-most * 1.3f, most)
+        push += (a - push) * min(1f, dt * 12f)
+        speed = max(0f, speed + push * dt)
+        if (g == null && speed < 1.5f) { speed = 0f; push = 0f }
         val err = turnTo - yaw
-        val rate = (err * 5.5f).coerceIn(-1f, 1f) * (if (fast || hurry) 6.2f else 2.7f)
-        yaw += rate * dt * min(1f, abs(err) * 6f + 0.15f)
-        bend += ((err.coerceIn(-0.9f, 0.9f) / D * 0.30f) - bend) * min(1f, dt * 6f)
-        at = V3(at.x + cos(yaw) * speed * dt, at.y + sin(yaw) * speed * dt, at.z)
+        val top = if (fast || hurry) 6.4f else 2.5f
+        val to = (err * (if (fast || hurry) 7f else 3.6f)).coerceIn(-top, top)
+        turn += (to - turn) * min(1f, dt * (if (fast || hurry) 16f else 7.5f))
+        yaw += turn * dt
+        bend += (((turn * 0.16f + err.coerceIn(-0.9f, 0.9f) * 0.35f) / D * 0.36f) - bend) * min(1f, dt * 5f)
+        // each stride pushes twice
+        val s = speed * (1f + 0.07f * min(1f, speed / 30f) * sin(4 * PI.toFloat() * phase + 0.9f))
+        at = V3(at.x + cos(yaw) * s * dt, at.y + sin(yaw) * s * dt, at.z)
+        lag(dt)
         if (speed > 2f) phase += dt * rhythm()
         phase -= floor(phase)
     }
     private var bend = 0f
+    private fun lag(dt: Float) { val x = slide.step(dt); val d = x - slid; slid = x; if (d != 0f && !air) at = V3(at.x + cos(yaw) * d, at.y + sin(yaw) * d, at.z) }
 
-    private fun rhythm() = if (fast) 1.35f + speed / 78f else 0.62f + speed / 52f
-    private fun duty() = if (fast) 0.50f else 0.66f
+    // strides of 0.7 s at 0.6 m/s, as measured in real cats
+    private fun rhythm() = if (fast) 1.35f + speed / 88f else 0.74f + speed / 80f
+    private fun duty() = if (fast) 0.48f else 0.62f
 
     private fun home(i: Int, ahead: Float): V3 {
-        val p = target
-        val q = Quat.yaw(yaw).turn(V3(p[Pose.foot(i, 0)], p[Pose.foot(i, 1)], 0f))
-        var x = at.x + q.x + cos(yaw) * ahead; var y = at.y + q.y + sin(yaw) * ahead
+        val c = cos(yaw); val s = sin(yaw); val fx = spot[i * 2].x + ahead + stepX[i]; val fy = spot[i * 2 + 1].x + stepY[i]
+        var x = at.x + c * fx - s * fy; var y = at.y + s * fx + c * fy
         if (place == Place.LOW || place == Place.HIGH) y = y.coerceIn(5.795f * U, 5.955f * U)     // the shelf ends there
         if (place == Place.BED) { val bx = x - Room.BED_X * U; val by = y - Room.BED_Y * U; val r = hypot(bx, by); val m = 12.5f; if (r > m) { x = Room.BED_X * U + bx * m / r; y = Room.BED_Y * U + by * m / r } }
         return V3(x, y, at.z)
@@ -439,40 +627,58 @@ class CatBrain(seed: Int = 1) {
     private val beatOf = floatArrayOf(0.25f, 0.75f, 0.0f, 0.5f)       // walk: hind left, fore left, hind right, fore right
     private val trotOf = floatArrayOf(0.5f, 0.0f, 0.0f, 0.5f)         // trot: diagonal pairs
 
-    private fun lift(i: Int, sec: Float) { from[i] = feet[i]; fromYaw[i] = fyaw[i]; swing[i] = 0f; swingFor[i] = sec }
+    private fun lift(i: Int, sec: Float) {
+        from[i] = feet[i]; fromYaw[i] = fyaw[i]; fromPitch[i] = fpitch[i]; swing[i] = 0f; swingFor[i] = sec
+        stepX[i] = around(0.5f); stepY[i] = around(0.35f); stepH[i] = 0.82f + rnd.nextFloat() * 0.40f
+    }
 
     /** Each foot stays where it is until its turn comes, then swings to where the body is going to need it. */
     private fun steps(dt: Float) {
-        val going = speed > 7f
+        for (i in 0..7) spot[i].to(target[Pose.foot(i / 2, i % 2)], dt, if (hurry) 2f else 1f)
+        val going = speed > 9f && want != null || speed > 16f
         val stride = speed / rhythm()
-        for (i in 0..3) {
-            if (swing[i] < 0f) {
-                if (going) {
-                    val u = (phase - (if (fast) trotOf[i] else beatOf[i]) + 1f) % 1f
-                    if (u > duty() && u < duty() + 0.30f) lift(i, (1 - duty()) / rhythm())
-                } else {
+        if (!going) {
+            // standing: the foot that is worst off moves first, one at a time, and small differences are left alone
+            nextStep -= dt
+            val busyFeet = swing.count { it >= 0f }
+            val rush = hurry || abs(turn) > 1.2f || !slide.done
+            if (nextStep <= 0f && (busyFeet == 0 || busyFeet == 1 && rush)) {
+                var worst = -1; var most = 1f
+                for (i in 0..3) if (swing[i] < 0f && (busyFeet == 0 || swing[3 - i] >= 0f)) {
                     val h = home(i, 0f); val d = hypot(h.x - feet[i].x, h.y - feet[i].y)
-                    val busyFeet = swing.count { it >= 0f }
-                    val mate = swing[3 - i] >= 0f
-                    if ((d > 2.0f || abs(yaw - fyaw[i]) > 0.38f) && (busyFeet == 0 || (busyFeet == 1 && mate && (hurry || d > 7f)))) lift(i, if (hurry) 0.13f else 0.21f)
+                    val bad = max(d / (if (target === Postures.STAND) 4.6f else 2.3f), abs(yaw - fyaw[i]) / 0.42f)
+                    if (bad > most) { most = bad; worst = i }
                 }
+                if (worst >= 0) { lift(worst, if (hurry) 0.13f else 0.20f + rnd.nextFloat() * 0.07f); nextStep = if (rush) 0.05f else 0.24f + rnd.nextFloat() * 0.16f }
             }
+        }
+        for (i in 0..3) {
+            if (swing[i] < 0f && going) {
+                val u = (phase - (if (fast) trotOf[i] else beatOf[i]) + 1f) % 1f
+                if (u > duty() && u < duty() + 0.30f) lift(i, (1 - duty()) / rhythm())
+            }
+            val out = if (i % 2 == 0) 1f else -1f
             if (swing[i] >= 0f) {
                 swing[i] += dt
                 val k = min(1f, swing[i] / swingFor[i])
-                val e = ease(k)
-                val h = home(i, if (going) speed * (swingFor[i] - swing[i]).coerceAtLeast(0f) + stride * duty() * 0.5f else 0f)
+                // quick through the middle, slow to leave and to arrive
+                val e = k * k * k * (k * (k * 6 - 15) + 10)
+                val h = home(i, speed * (swingFor[i] - swing[i]).coerceAtLeast(0f) + stride * duty() * 0.5f * min(1f, speed / 16f))
                 val d = hypot(h.x - from[i].x, h.y - from[i].y)
-                val high = min(1f, 0.35f + d / 14f) * (if (i < 2) 3.9f else 3.0f) * (if (fast) 1.25f else 1f)
-                feet[i] = V3(from[i].x + (h.x - from[i].x) * e, from[i].y + (h.y - from[i].y) * e, at.z + high * sin(k * PI.toFloat()) * (1.15f - 0.3f * k))
+                val high = min(1f, 0.30f + d / 15f) * (if (i < 2) 4.0f else 3.1f) * (if (fast) 1.25f else 1f) * stepH[i]
+                // it goes round the standing leg, hind paws more than the front ones
+                val round = out * (if (i < 2) 0.7f else 1.5f) * min(1f, d / 20f) * sin(k * PI.toFloat())
+                val rise = sin(PI.toFloat() * Math.pow(k.toDouble(), 0.80).toFloat()) * ease(k / 0.34f)
+                feet[i] = V3(from[i].x + (h.x - from[i].x) * e - sin(yaw) * round, from[i].y + (h.y - from[i].y) * e + cos(yaw) * round, max(at.z, from[i].z + (at.z - from[i].z) * e) + high * rise * (1f - 0.25f * k))
                 fyaw[i] = fromYaw[i] + (yaw - fromYaw[i]) * e
-                fpitch[i] += ((if (i < 2) 58f else 40f) * sin(min(1f, k * 1.25f) * PI.toFloat()) * high / 3.9f - (if (k > 0.8f) 8f else 0f) - fpitch[i]) * min(1f, dt * 30f)
+                val bent = sin(min(1f, k * 1.18f) * PI.toFloat()).let { it * it * (3 - 2 * it) }
+                fpitch[i] = fromPitch[i] * (1 - ease(k / 0.7f)) + max(0f, (if (i < 2) 62f else 42f) * high / 3.9f - fromPitch[i] * 0.3f) * bent + pose[Pose.foot(i, 3)] * ease((k - 0.3f) / 0.7f)
                 if (k >= 1f) { swing[i] = -1f; feet[i] = V3(h.x, h.y, at.z); fyaw[i] = yaw }
             } else {
                 // the heel comes up as the body leaves the foot behind
                 val back = -(cos(yaw) * (feet[i].x - at.x) + sin(yaw) * (feet[i].y - at.y)) + target[Pose.foot(i, 0)]
-                val p = target[Pose.foot(i, 3)] + (if (going) max(0f, back - 1f) * (if (i < 2) 5.2f else 4.0f) else 0f)
-                fpitch[i] += (min(p, 85f) - fpitch[i]) * min(1f, dt * 16f)
+                val p = pose[Pose.foot(i, 3)] + max(0f, back - 2f) * (if (i < 2) 4.6f else 3.6f) * min(1f, speed / 14f)
+                fpitch[i] += (min(p, 85f) - fpitch[i]) * min(1f, dt * 14f)
                 feet[i] = V3(feet[i].x, feet[i].y, at.z)
             }
         }
@@ -480,105 +686,210 @@ class CatBrain(seed: Int = 1) {
 
     private val tmpFeet = Array(4) { V3(0f, 0f, 0f) }
     private val tmpPitch = FloatArray(4)
+    private val bladeE = Array(4) { Ease(0f, 5f) }
 
     private fun carry(dt: Float) {
-        val soft = softness * (0.6f + 0.4f * pace)
-        for (i in 0 until Pose.N) pose[i] = now[i].to(target[i], dt, soft / 1.1f)
         val p = pose
         val live = pose.copy()
-        // the body rides on the gait
-        val g = min(1f, speed / (if (fast) 80f else 34f)); val w = 2 * PI.toFloat()
+        val w = 2 * PI.toFloat()
+        // the body rides on the gait: the chest rises over each front leg, the hips over each hind one
+        val g = min(1f, speed / (if (fast) 80f else 38f))
         if (g > 0.02f) {
-            if (fast) { live[Pose.PZ] += g * 1.1f * sin(w * phase * 2f); live[Pose.PP] += g * 2.2f * sin(w * phase * 2f + 1f) }
+            if (fast) { live[Pose.PZ] += g * 1.1f * sin(w * phase * 2f); live[Pose.PP] += g * 2.2f * sin(w * phase * 2f + 1f); live[Pose.B2] += g * 2.5f * sin(w * phase * 2f + 2f) }
             else {
-                live[Pose.PZ] += g * 0.40f * sin(w * phase * 2f + 0.6f); live[Pose.PR] += g * 3.0f * sin(w * phase + 0.4f); live[Pose.PYAW] += g * 4.5f * sin(w * phase + 1.6f)
-                live[Pose.S1] -= g * 2.6f * sin(w * phase + 1.4f); live[Pose.S2] -= g * 2.6f * sin(w * phase + 1.0f); live[Pose.S3] += g * 1.5f * sin(w * phase + 0.4f)
-                live[Pose.TW] += g * 5f * sin(w * phase + 2.6f); live[Pose.PY] += g * 0.5f * sin(w * phase + 0.4f)
+                val hind = 0.50f * cos(2 * w * (phase - 0.31f)); val fore = 0.62f * cos(2 * w * (phase - 0.06f))
+                live[Pose.PZ] += g * hind; live[Pose.PP] += g * (fore - hind) * 2.4f
+                live[Pose.PR] += g * 4.2f * sin(w * phase + 0.4f); live[Pose.PYAW] += g * 4.5f * sin(w * phase + 1.6f)
+                live[Pose.S1] -= g * 3.0f * sin(w * phase + 1.4f); live[Pose.S2] -= g * 3.0f * sin(w * phase + 1.0f); live[Pose.S3] += g * 1.8f * sin(w * phase + 0.4f)
+                live[Pose.TW] += g * 6f * sin(w * phase + 2.6f); live[Pose.PY] += g * 0.3f * sin(w * phase + 0.4f)
+                live[Pose.HP] += g * 1.5f * sin(2 * w * (phase - 0.06f) - 1.4f); live[Pose.NK] += g * 1.6f * sin(2 * w * (phase - 0.06f) - 0.6f)
             }
         }
         live[Pose.S1] += bend * 0.55f; live[Pose.S2] += bend; live[Pose.S3] += bend * 0.9f; live[Pose.PYAW] -= bend * 0.9f
 
-        // attention
-        if (curiousFor > 0f) { curiousFor -= dt; if (curiousFor <= 0f) curious = null }
-        val lookNow = curious ?: lookAt
-        var hy = 0f; var hp = 0f; var held = false
-        val hold = if (lookNow != null && shut < 0.9f && target !== Postures.CURL) lookNow else null
-        if (hold != null) {
-            val d = hold - body.headPos
-            var a = atan2(d.y, d.x) - yaw
-            while (a > PI) a -= (2 * PI).toFloat(); while (a < -PI) a += (2 * PI).toFloat()
-            hy = (a / D).coerceIn(-84f, 84f) - live[Pose.HY]; hp = (asin((d.z / max(1f, d.len())).coerceIn(-1f, 1f)) / D).coerceIn(-48f, 48f) - live[Pose.HP]
-            held = true
+        // shoulder blades: up and back under the weight, down and forwards with the paw in the air
+        val crouched = ((17f - live[Pose.PZ]) / 7f).coerceIn(0f, 1f) * (if (live[Pose.PP] < 25f && !free) 1f else 0f)
+        for (i in 0..1) {
+            var bx = 0f; var bz = 0f
+            if (g > 0.02f || swing[i] >= 0f) {
+                if (swing[i] >= 0f) { val k = (swing[i] / swingFor[i]).coerceIn(0f, 1f); val m = max(g, 0.4f); bx = m * (-1.7f + 3.4f * ease(k)); bz = -0.9f * m * sin(k * PI.toFloat()) }
+                else { val u = (phase - (if (fast) trotOf[i] else beatOf[i]) + 1f) % 1f; val k = (u / duty()).coerceIn(0f, 1f); bx = g * (1.7f - 3.4f * k); bz = 1.35f * g * sin(k * PI.toFloat()) }
+            }
+            body.blade[i] = V3(bladeE[i * 2].to(bx, dt), 0f, bladeE[i * 2 + 1].to(bz + crouched * 1.5f, dt))
         }
-        val quick = if (hurry || curious != null) 1.9f else 1f
-        live[Pose.HY] += headY.to(hy, dt, quick); live[Pose.HP] += headP.to(hp, dt, quick); live[Pose.HR] += headR.to(tilt, dt)
-        if (bob > 0f) live[Pose.HP] += 7f
+
+        // never quite still: the weight wanders from paw to paw
+        val asleep = shut > 0.8f && live[Pose.HOLD] < 0.3f
+        val alive = (if (asleep) 0.12f else if (free) 0.35f else 1f) * (1f - g) * (if (air) 0f else 1f)
+        val ln = leanE.to(lean, dt)
+        live[Pose.PY] += alive * (0.45f * Drift.two(time * 0.21f, 11) + 0.7f * ln); live[Pose.PX] += alive * 0.45f * Drift.two(time * 0.17f, 12)
+        live[Pose.PR] += alive * (1.5f * Drift.two(time * 0.19f, 13) + 1.5f * ln); live[Pose.PYAW] += alive * 1.3f * Drift.two(time * 0.15f, 14)
+        live[Pose.B2] += alive * 1.4f * Drift.two(time * 0.16f, 15); live[Pose.S1] += alive * 1.6f * Drift.two(time * 0.14f, 16); live[Pose.S3] -= alive * 1.6f * Drift.two(time * 0.14f, 16)
+        live[Pose.NK] += alive * 2.2f * Drift.two(time * 0.27f, 17)
+        val wg = wiggleK.to(wiggle, dt)
+        if (wg > 0.01f) { val q = time * w * 2.6f; live[Pose.PYAW] += wg * 5f * sin(q); live[Pose.PY] += wg * 0.8f * sin(q); live[Pose.PR] += wg * 4f * sin(q + 0.5f); live[Pose.S1] -= wg * 4f * sin(q) }
+
+        attention(dt, live)
+
+        // licking: slow along the paw, quick back
+        val lk = lickK.to(licks, dt)
+        if (lk > 0.01f) {
+            lickAt += dt * lickHz; val u = lickAt - floor(lickAt); val m = if (u < 0.62f) ease(u / 0.62f) else 1f - ease((u - 0.62f) / 0.38f)
+            live[Pose.HP] += lk * (-4.5f + 9f * m); live[Pose.NK] += lk * (2.5f - 5f * m)
+        } else lickAt = 0f
+
+        // the head hangs from the body and answers late to its starts, stops and landings
+        val vz = (at.z + pose[Pose.PZ] - lastZ) / dt; lastZ = at.z + pose[Pose.PZ]
+        val az = ((vz - lastVz) / dt).coerceIn(-1400f, 1400f); lastVz = vz
+        smoothZ += (az - smoothZ) * min(1f, dt * 25f)
+        live[Pose.HP] += nod.push(push * 1.6f, dt) * 1.0f; live[Pose.NK] += sag.push(smoothZ, dt) * 1.1f
+
         sway += ((music * (0.6f + beat * 1.2f)) - sway) * min(1f, dt * 4f)
         if (music > 0.3f && !busy && shut < 0.5f) { live[Pose.HP] -= beat * 5f * music; live[Pose.HR] += sin(time * 3.4f) * 3.5f * music }
 
-        // breathing: slow and deep asleep
-        val asleep = target === Postures.CURL && shut > 0.8f
-        breath += dt * (if (asleep) 0.23f else if (moving) 0.75f else 0.42f)
-        val br = sin(breath * w) * (if (asleep) 2.4f else 1.2f)
+        // breathing: in, out and a pause; slow and deep asleep, and now and then a sigh
+        val rate = if (asleep) 0.27f else if (moving) 0.62f else 0.42f
+        pant += (rate - pant) * min(1f, dt * 0.6f)
+        breath += dt * pant
+        if (breath >= 1f) { breath -= 1f; deep = if (sigh > 0f) 2.4f else 0.85f + rnd.nextFloat() * 0.3f; sigh = 0f }
+        val lung = if (breath < 0.40f) ease(breath / 0.40f) else if (breath < 0.86f) 1f - ease((breath - 0.40f) / 0.46f) else 0f
+        val br = (lung * 2f - 0.7f) * deep * (if (asleep) 2.2f else 1.2f)
+        live[Pose.PZ] += (lung - 0.4f) * deep * (if (free) 0.22f else 0.10f)
 
         // feet
         if (free) for (i in 0..3) {
             val q = Quat.yaw(yaw) * (if (air) Quat.pitch(live[Pose.PP] * D * 0.9f) else Quat.ONE)
             val f = at + q.turn(V3(p[Pose.foot(i, 0)], p[Pose.foot(i, 1)], p[Pose.foot(i, 2)]))
-            val k = if (air) 1f else min(1f, dt * 7f)
-            feet[i] = V3(feet[i].x + (f.x - feet[i].x) * k, feet[i].y + (f.y - feet[i].y) * k, max(at.z, feet[i].z + (f.z - feet[i].z) * k).let { if (air) f.z else it })
-            fyaw[i] += (yaw - fyaw[i]) * k; fpitch[i] += (p[Pose.foot(i, 3)] - fpitch[i]) * min(1f, dt * 12f); swing[i] = -1f
+            val k = if (air) min(1f, dt * (12f + freeFor * 160f)) else min(1f, dt * 8f * ease(freeFor / 0.7f))
+            feet[i] = V3(feet[i].x + (f.x - feet[i].x) * k, feet[i].y + (f.y - feet[i].y) * k, (feet[i].z + (f.z - feet[i].z) * k).let { if (air) it else max(at.z, it) })
+            fyaw[i] += (yaw - fyaw[i]) * k; fpitch[i] += (p[Pose.foot(i, 3)] - fpitch[i]) * min(1f, dt * 10f * (if (air) 1f else ease(freeFor / 0.5f))); swing[i] = -1f
         }
         for (i in 0..3) { tmpFeet[i] = feet[i]; tmpPitch[i] = fpitch[i] }
-        val pk = pawK.to(if (paw >= 0) 1f else 0f, dt)
+        val pk = pawK.step(dt)
         if (paw >= 0) lastPaw = paw
-        if (pk > 0.01f) {
+        val hx = pawTo[0].step(dt); val hy = pawTo[1].step(dt); val hz = pawTo[2].step(dt)
+        if (pk > 0.005f) {
             // the paw goes to a place on the face, and the face licks it
-            val g = body.headPos + body.headRot.turn(V3(pawTo[0], pawTo[1], pawTo[2]))
-            pawAt = if (pk < 0.04f) g else pawAt.mix(g, min(1f, dt * 10f)); pawTilt += (pawPitch - pawTilt) * min(1f, dt * 10f)
-            val f = pawAt
-            tmpFeet[lastPaw] = feet[lastPaw].mix(f, ease(pk)); tmpPitch[lastPaw] = fpitch[lastPaw] + (pawTilt - fpitch[lastPaw]) * ease(pk)
+            val q = body.headPos + body.headRot.turn(V3(hx, hy, hz))
+            pawAt = if (pk < 0.03f) q else pawAt.mix(q, min(1f, dt * 11f)); pawTilt += (pawPitch - pawTilt) * min(1f, dt * 8f)
+            tmpFeet[lastPaw] = feet[lastPaw].mix(pawAt, pk); tmpPitch[lastPaw] = fpitch[lastPaw] + (pawTilt - fpitch[lastPaw]) * pk
         }
-        if (dig > 0f) {
-            dig += dt * 4.6f * pace
+        val dk = digK.to(if (dig > 0f) 1f else 0f, dt)
+        if (dig > 0f || dk > 0.02f) {
+            digAt += dt * 4.4f * pace
             for (i in 0..1) {
-                val u = (dig + i * 0.5f) % 1f
-                val x = if (u < 0.35f) -6f + 15f * ease(u / 0.35f) else 9f - 15f * ease((u - 0.35f) / 0.65f)
-                val z = if (u < 0.35f) 5.5f * sin(u / 0.35f * PI.toFloat()) else 0.2f
-                tmpFeet[i] = feet[i] + Quat.yaw(yaw).turn(V3(x * 0.6f, 0f, z)); tmpPitch[i] = if (u < 0.35f) 40f else 12f
+                val u = (digAt + i * 0.5f) % 1f
+                val x = if (u < 0.38f) -6f + 15f * ease(u / 0.38f) else 9f - 15f * ease((u - 0.38f) / 0.62f)
+                val z = if (u < 0.38f) 5.0f * sin(u / 0.38f * PI.toFloat()) else 0.1f
+                val q = Quat.yaw(yaw).turn(V3(x * 0.6f, 0f, z)); tmpFeet[i] = feet[i] + q * dk; tmpPitch[i] = fpitch[i] + dk * (18f + 22f * sin(u * w))
             }
-            live[Pose.PZ] += 0.7f * sin(dig * w * 2f); live[Pose.TW] += 6f * sin(dig * w)
+            live[Pose.PZ] += dk * 0.7f * sin(digAt * w * 2f); live[Pose.TW] += dk * 6f * sin(digAt * w); live[Pose.S3] += dk * 4f * sin(digAt * w + 0.6f)
+        } else digAt = 0.75f
+
+        if (!thrown && boost.len() + boostV.len() > 1e-3f) {
+            val h = 2 * PI.toFloat() * 3.4f; val e = kotlin.math.exp(-h * dt)
+            val c = boostV + boost * h; val n = (boost + c * dt) * e
+            boostV = (boostV - c * (h * dt)) * e; boost = n
         }
-        ears(dt); eyes(dt, lookNow, held)
+        tailLife()
+        ears(dt); eyes(dt)
         body.groundZ = at.z
-        body.solve(live, at, yaw, tmpFeet, fyaw, tmpPitch, br, dt, time, sway, if (air || place == Place.LOW || place == Place.HIGH) at.z - (if (air) 60f else 24f) else if (place == Place.BED) 3.2f else at.z)
+        body.solve(live, at + boost, yaw, tmpFeet, fyaw, tmpPitch, br, dt, time, sway, if (air || place == Place.LOW || place == Place.HIGH) at.z - (if (air) 60f else 24f) else if (place == Place.BED) 3.2f else at.z)
     }
-    private var breath = 0f
+    private var breath = 0f; private var pant = 0.42f; private var deep = 1f
+    private var digAt = 0.75f
+    private var lastZ = 8.6f; private var lastVz = 0f; private var smoothZ = 0f
     private var lastPaw = 0
     private var pawAt = V3(0f, 0f, 0f); private var pawTilt = 40f
+    private var looking: V3? = null
+
+    /**
+     * Where the head points. It turns quickly, the more the quicker, and then keeps still in the room even if the
+     * body moves under it; a wide look takes the shoulders along, and often needs a second, smaller correction.
+     */
+    private fun attention(dt: Float, live: Pose) {
+        if (curiousFor > 0f) { curiousFor -= dt; if (curiousFor <= 0f) curious = null }
+        val base = yaw / D
+        val going = want
+        // on the move it watches the floor some way ahead
+        val path = if (going != null) { val d = hypot(going.x - at.x, going.y - at.y); val far = if (d < 40f) d + 26f else 66f; val a = atan2(going.y - at.y, going.x - at.x); V3(at.x + cos(a) * far, at.y + sin(a) * far, at.z + (if (fast) 6f else 2f)) } else null
+        looking = if (shut < 0.9f && live[Pose.HOLD] > 0.6f && target !== Postures.CURL) curious ?: lookAt ?: path ?: intent else null
+        val l = looking
+        var oy = 0f; var op = 0f
+        if (l != null) {
+            val d = l - body.headPos
+            var a = atan2(d.y, d.x) - yaw
+            while (a > PI) a -= (2 * PI).toFloat(); while (a < -PI) a += (2 * PI).toFloat()
+            oy = (a / D).coerceIn(-86f, 86f) - pose[Pose.HY]; op = (asin((d.z / max(1f, d.len())).coerceIn(-1f, 1f)) / D).coerceIn(-46f, 46f) - pose[Pose.HP]
+            // what the body does underneath does not reach the head
+            headY.shift(-(base - lastYaw) - (pose[Pose.HY] - lastHY)); headP.shift(-(pose[Pose.HP] - lastHP))
+        }
+        lastYaw = base; lastHY = pose[Pose.HY]; lastHP = pose[Pose.HP]
+        val dy = oy - headY.goal; val dp = op - headP.goal; val off = hypot(dy, dp)
+        if (off > 4.5f) {
+            if (replan < 0f) replan = time + (if (hurry) 0.02f else 0.03f + rnd.nextFloat() * 0.13f)
+            if (time >= replan) {
+                replan = -1f
+                val all = hypot(oy - headY.x, op - headP.x)
+                val mood = if (hurry) 0.85f else if (curious != null) 0.9f else 1.15f + rnd.nextFloat() * 0.55f + tired * 0.6f
+                val sec = (0.19f + 0.0043f * all) * mood
+                val k = if (all > 18f && rnd.nextFloat() < 0.4f) 0.84f + rnd.nextFloat() * 0.08f else 1f
+                turnBy = oy * k - headY.x
+                headY.go(oy + (headY.x - oy) * (1 - k), sec); headP.go(op, sec * (0.9f + rnd.nextFloat() * 0.25f))
+            }
+        } else { replan = -1f; val k = min(1f, dt * 3.5f); headY.shift(dy * k); headP.shift(dp * k) }
+        if (abs(tilt - headR.goal) > 0.5f) headR.go(tilt, 0.42f + rnd.nextFloat() * 0.25f)
+        live[Pose.HY] += headY.step(dt); live[Pose.HP] += headP.step(dt); live[Pose.HR] += headR.step(dt)
+        // the turn is an arc, not a swivel
+        val m = headY.part; val arc = if (headY.done) 0f else 4f * m * (1 - m)
+        arcE += (arc * turnBy - arcE) * min(1f, dt * 22f)
+        live[Pose.HP] -= abs(arcE) * 0.07f; live[Pose.HR] += arcE * 0.10f + (if (l != null) live[Pose.HY] * 0.05f else 0f)
+        // the shoulders help with whatever is far to one side
+        val rel = live[Pose.HY]; val help = if (free || l == null) 0f else ((abs(rel) - 16f).coerceAtLeast(0f) * 0.42f).coerceAtMost(22f) * (if (rel > 0) 1f else -1f)
+        val sh = share.to(help, dt); val up = sin((live[Pose.PP] * 0.7f).coerceIn(0f, 80f) * D); val flat = 1f - 0.8f * up
+        live[Pose.S3] += sh * 0.45f * flat; live[Pose.S2] += sh * 0.35f * flat; live[Pose.S1] += sh * 0.2f * flat; live[Pose.TW] += sh * up
+    }
+    private var arcE = 0f
+
+    private var nextFlick = 4f
+    /** The tail lies quiet and then flicks, once or a few times. */
+    private fun tailLife() {
+        if (time < nextFlick || shut > 0.8f) return
+        val lively = target === Postures.CROUCH || hurry
+        body.flickAt = time; body.flick = around(1f).let { (if (it > 0) 1f else -1f) * (14f + abs(it) * 22f) } * (if (lively) 1.2f else 1f)
+        body.flickFrom = if (target === Postures.STAND || speed > 5f) 1 + rnd.nextInt(2) else 3 + rnd.nextInt(2)
+        nextFlick = time + if (rnd.nextFloat() < 0.45f) 0.45f + rnd.nextFloat() * 0.6f else 3f + rnd.nextFloat() * 9f
+    }
 
     private fun ears(dt: Float) {
         nextEar -= dt
-        if (nextEar < 0f) { val e = rnd.nextInt(2); earTo[e] = if (abs(earTo[e]) > 0.1f) 0f else rnd.nextFloat() * 1.6f - 0.5f; nextEar = if (earTo[e] == 0f) 1f + rnd.nextFloat() * 5f else 0.12f + rnd.nextFloat() * 0.5f }
-        for (e in 0..1) body.ear[e] = earE[e].to(earTo[e], dt)
+        if (nextEar < 0f) {
+            val e = rnd.nextInt(2)
+            // most of the time a small change of direction; sometimes a flick
+            if (rnd.nextFloat() < 0.3f && abs(earTo[e]) < 0.3f) { earTo[e] = 1.5f; nextEar = 0.09f + rnd.nextFloat() * 0.05f } else { earTo[e] = if (abs(earTo[e]) > 1f) 0f else rnd.nextFloat() * 1.2f - 0.45f; nextEar = 0.7f + rnd.nextFloat() * 4.5f }
+        }
+        for (e in 0..1) { if (abs(earE[e].goal - earTo[e]) > 0.02f) earE[e].go(earTo[e], if (abs(earTo[e]) > 1f) 0.09f else 0.16f + rnd.nextFloat() * 0.14f); body.ear[e] = earE[e].step(dt) }
     }
 
-    private fun eyes(dt: Float, look: V3?, held: Boolean) {
+    private fun eyes(dt: Float) {
         nextBlink -= dt
-        if (nextBlink < 0f && blink < 0f) { blink = 0f; nextBlink = 2.5f + rnd.nextFloat() * 5f }
+        // a wide turn of the head goes with a blink
+        if (abs(headY.v) > 190f && blink < 0f && rnd.nextFloat() < 0.04f) nextBlink = 0f
+        if (nextBlink < 0f && blink < 0f) { blink = 0f; nextBlink = 2.5f + rnd.nextFloat() * 7f }
         var b = 0f
         if (blink >= 0f) {
             blink += dt
-            val T = if (slow) 1.7f else 0.20f
+            val T = if (slow) 1.7f else 0.24f
             val u = blink / T
-            b = if (u >= 1f) { blink = -1f; slow = false; 0f } else sin(u * PI.toFloat()).let { if (slow) min(1f, it * 1.4f) else it }
+            // down quicker than up
+            b = if (u >= 1f) { blink = -1f; slow = false; 0f } else sin(Math.pow(u.toDouble(), 0.7).toFloat() * PI.toFloat()).let { if (slow) min(1f, it * 1.35f) else min(1f, it * 1.15f) }
         }
-        val c = max(max(lid.to(max(shut, pose[Pose.LID].coerceIn(0f, 1f)), dt, if (shut > 0.5f) 0.25f else 0.7f), b), 0f)
+        val c = max(max(lid.to(max(shut, pose[Pose.LID].coerceIn(0f, 1f)), dt, if (shut > 0.5f) 0.18f else 0.5f), b), 0f)
         lidUp = 0.03f + c * 0.97f; lidLow = 0.05f + c * 0.80f
         // the eyes arrive before the head does
-        var g = V3(1f, 0f, 0f)
-        if (look != null && held) { val d = body.headRot.inv().turn((look - body.headPos).unit()); g = V3(max(0.6f, d.x), d.y.coerceIn(-0.55f, 0.55f), d.z.coerceIn(-0.40f, 0.40f)).unit() }
-        gaze = gaze.mix(g, min(1f, dt * 14f)).unit()
+        var g = V3(1f, 0f, 0f); val look = looking
+        if (look != null) { val d = body.headRot.inv().turn((look - body.headPos).unit()); g = V3(max(0.6f, d.x), d.y.coerceIn(-0.55f, 0.55f), d.z.coerceIn(-0.40f, 0.40f)).unit() }
+        gaze = gaze.mix(g, min(1f, dt * 20f)).unit()
         val open = (0.38f + 0.50f * night + (if (busy) 0.25f else 0f)).coerceIn(0.1f, 1f)
         pupil += (open - pupil) * min(1f, dt * 2.2f)
     }

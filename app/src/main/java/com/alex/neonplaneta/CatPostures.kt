@@ -31,9 +31,12 @@ object Postures {
     val STAND = Pose(PX to -13.5f, PZ to 20.6f, B1 to 4f, B2 to 1f, B3 to -3f, HP to -4f, HOLD to 1f, TP to -38f, TC to 9f, TW_ to 1f,
         *feet(10.4f, 3.5f, 0f, 0f, 10.4f, -3.5f, 0f, 0f, -16f, 3.7f, 0f, 0f, -16f, -3.7f, 0f, 0f))
 
-    val WALK = STAND.with(PZ to 19.8f, B1 to 3f, B3 to -4f, NK to -10f, HP to -3f, TP to -18f, TC to 10f, TW_ to 0.7f)
+    val WALK = STAND.with(PZ to 19.8f, B1 to 3f, B3 to -4f, NK to -10f, HP to -3f, TP to -18f, TC to 10f, TW_ to 0.7f,
+        // almost on a line, as they do
+        Pose.foot(0, 1) to 1.5f, Pose.foot(1, 1) to -1.5f, Pose.foot(2, 1) to 1.4f, Pose.foot(3, 1) to -1.4f)
     /** Brisk, tail up. */
-    val TROT = STAND.with(PZ to 20.0f, B1 to 2f, B3 to -4f, NK to -12f, HP to -2f, TP to 48f, TC to -7f, TW_ to 0.6f)
+    val TROT = STAND.with(PZ to 20.0f, B1 to 2f, B3 to -4f, NK to -12f, HP to -2f, TP to 48f, TC to -7f, TW_ to 0.6f,
+        Pose.foot(0, 1) to 1.7f, Pose.foot(1, 1) to -1.7f, Pose.foot(2, 1) to 1.6f, Pose.foot(3, 1) to -1.6f)
 
     val SIT = Pose(PX to -9.4f, PZ to 8.6f, PP to 47f, B1 to -9f, B2 to -10f, B3 to -10f, HP to -4f, HOLD to 1f, TP to -10f, TC to 1f, TS to 27f, TW_ to 0.45f,
         *feet(10.6f, 2.6f, 0f, 0f, 10.6f, -2.6f, 0f, 0f, 0.4f, 5.4f, 0f, 72f, 0.4f, -5.4f, 0f, 72f))

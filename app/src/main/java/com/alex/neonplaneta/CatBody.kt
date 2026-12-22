@@ -137,7 +137,7 @@ class CatBody {
      * each foot is now, [fyaw] and [fpitch] how it is turned; [look] the direction of the head, or null to keep the pose's.
      */
     fun solve(p: Pose, at: V3, yaw: Float, feet: Array<V3>, fyaw: FloatArray, fpitch: FloatArray, breath: Float, dt: Float, t: Float, sway: Float, floorZ: Float) {
-        val base = Quat.yaw(yaw)
+        val base = Quat.yaw(yaw); yaw0 = yaw; p0roll = p[Pose.PR] * D
         val pel = at + base.turn(V3(p[Pose.PX], p[Pose.PY], p[Pose.PZ]))
         val rp = Quat.yaw(yaw + p[Pose.PYAW] * D) * Quat.pitch(p[Pose.PP] * D) * Quat.roll(p[Pose.PR] * D)
         set(0, rp, pel)
@@ -201,14 +201,19 @@ class CatBody {
         // wrist or hock, above the ball of the foot; heel up turns it forward over the toes
         val ball = HOME[(if (fore) 0 else 2) + (if (s > 0) 0 else 1)]
         val ankle = foot + rf.turn(J[b + 2] - ball)
-        var top = on(parent, J[b])
+        // the shoulder blades slide over the ribs with each step
+        var top = on(parent, J[b]) + (if (fore) Quat.yaw(yaw0).turn(blade[if (s > 0) 0 else 1]) else V3(0f, 0f, 0f))
         val l1 = (J[b + 1] - J[b]).len(); val l2 = (J[b + 2] - J[b + 1]).len()
         var d = ankle - top
         var L = d.len()
         val far = (l1 + l2) * 0.992f
-        if (L > far) {                       // the shoulder blade (or the hip) gives a little
-            val slip = min(L - far, if (fore) 4.6f else 1.6f)
-            top += d * (slip / L); d = ankle - top; L = d.len()
+        // a leg never snaps straight: it slows down as it stretches, and the shoulder blade (or the hip) gives the rest
+        val soft = 1.5f; val near = far - soft
+        if (L > near) {
+            val l = near + soft * (1 - exp(-(L - near) / soft))
+            val give = L - l; val most = if (fore) 5.2f else 2.6f
+            val slip = most * (1 - exp(-give / most))
+            top += d * (slip / L); d = ankle - top; L = min(d.len(), far)
         }
         val u = d.unit()
         val l = min(L, far).coerceAtLeast(abs(l1 - l2) + 0.6f)
@@ -217,7 +222,10 @@ class CatBody {
         val pr = R[parent]
         // an arm that reaches up keeps its elbow down
         val up = if (fore) ((u.z + 0.75f) / 0.9f).coerceIn(0f, 1f) * ((foot.z - groundZ - 5f) / 6f).coerceIn(0f, 1f) else 0f
-        val fwd = pr.turn(V3(if (fore) -1f else 1f, s * (if (fore) 0.10f + 0.25f * up else 0.22f), if (fore) 0f else 0.25f)) + V3(0f, 0f, -1.6f * up)
+        // the bend is square to the leg, so it never turns over whatever way the leg points
+        // (lying on one hip the legs fold flat on the floor)
+        val side = (if (fore) pr else pr * Quat.roll(p0roll * 1.15f)).turn(LAT)
+        val fwd = (if (fore) side.cross(u) else u.cross(side)).unit() + side * (s * (if (fore) 0.10f + 0.25f * up else 0.17f))
         val n = perp(u, fwd)
         val mid = top + u * (l1 * c) + n * (l1 * sqrt(max(0f, 1 - c * c)))
         val end = top + u * l
@@ -231,6 +239,11 @@ class CatBody {
         set(b + 3, rf * rel.part(air), on(b + 2, J[b + 3]))
     }
     var groundZ = 0f
+    private var yaw0 = 0f; private var p0roll = 0f
+    /** Where each shoulder blade is, from its resting place (forward, side, up). */
+    val blade = Array(2) { V3(0f, 0f, 0f) }
+    /** Flicks of the tail: when each one began, how strong, and from which segment on. */
+    var flickAt = -9f; var flick = 0f; var flickFrom = 0
 
     private fun bone(b: Int, a: V3, e: V3, a0: V3, e0: V3, n: V3, u: V3, fore: Boolean) {
         val d0 = (e0 - a0).unit(); val d1 = (e - a).unit()
@@ -253,9 +266,11 @@ class CatBody {
         for (i in 0 until 7) {
             val k = i / 6f
             val play = p[Pose.TW_]
-            // a slow wave runs down the tail, livelier towards the tip
-            val w1 = sin(t * 1.15f - i * 0.62f) * (0.25f + k) * 7f * play * (1 + sway) + sin(t * 2.7f - i * 0.9f + 1f) * k * k * 9f * play * (0.35f + sway)
-            val w2 = sin(t * 0.83f - i * 0.5f + 2f) * (0.2f + k) * 4f * play
+            // it wanders without a rhythm, the tip following the root; now and then a flick runs down to the tip
+            val fl = if (i >= flickFrom) flick * pulse((t - flickAt - (i - flickFrom) * 0.055f) / 0.42f) * (0.35f + k) else 0f
+            val beat = sin(t * 5.6f - i * 0.75f) * (0.2f + k) * 9f * sway
+            val w1 = Drift.two(t * 0.42f - i * 0.17f, 3) * (0.3f + k) * 12f * play + fl + beat * play.coerceAtLeast(0.35f)
+            val w2 = Drift.two(t * 0.31f - i * 0.15f + 40f, 5) * (0.2f + k) * 8f * play
             val toB = -p[Pose.TC] * (0.55f + 0.9f * k) + w2
             val toS = p[Pose.TS] * (0.7f + 0.6f * k) + w1
             val st = 90f - 45f * k; val da = 11f - 4f * k
