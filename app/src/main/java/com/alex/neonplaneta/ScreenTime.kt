@@ -25,6 +25,8 @@ class ScreenTimeSource(private val ctx: Context) {
     @Volatile var todayMs = 0L
     @Volatile var top: List<AppUse> = emptyList()
     @Volatile var weekAvgMs = -1L
+    /** The six days before today, oldest first: when each began and what it added up to. */
+    @Volatile var days: List<Pair<Long, Long>> = emptyList()
     @Volatile var unlocks = 0
     @Volatile var version = 0
     @Volatile private var busy = false
@@ -81,15 +83,18 @@ class ScreenTimeSource(private val ctx: Context) {
 
         // average of the last 7 full days (only days with any use, so a fresh install isn't skewed)
         var sum = 0L
-        var days = 0
+        var used = 0
+        val past = ArrayList<Pair<Long, Long>>()
         for (d in 1..7) {
             val s = midnight(d)
             val e = midnight(d - 1)
             val key = (s / 86_400_000L).toInt()
             val total = dayCache.getOrPut(key) { usage(s, e).first.values.sum() }
-            if (total > 0) { sum += total; days++ }
+            if (total > 0) { sum += total; used++ }
+            if (d < 7) past.add(0, s to total)
         }
-        weekAvgMs = if (days > 0) sum / days else -1L
+        weekAvgMs = if (used > 0) sum / used else -1L
+        days = past
         if (dayCache.size > 20) dayCache.keys.sorted().take(dayCache.size - 10).forEach { dayCache.remove(it) }
         version++
     }
