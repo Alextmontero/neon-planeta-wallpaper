@@ -42,12 +42,12 @@ object Postures {
         *feet(10.6f, 2.6f, 0f, 0f, 10.6f, -2.6f, 0f, 0f, 1.8f, 5.4f, 0f, 0f, 1.8f, -5.4f, 0f, 0f))
 
     /** Lying like a sphinx, paws in front. */
-    val LIE = Pose(PX to -11.5f, PZ to 5.9f, PP to 1f, B1 to 0f, B2 to 2f, B3 to 2f, HP to -2f, HOLD to 1f, TP to -12f, TC to 1f, TS to 24f, TW_ to 0.35f,
-        *feet(17f, 3.0f, 0f, -64f, 16.2f, -3.2f, 0f, -64f, -2.6f, 5.4f, 0f, 0f, -2.6f, -5.4f, 0f, 0f))
+    val LIE = Pose(PX to -10.5f, PZ to 5.2f, PP to 8f, B1 to -4f, B2 to -8f, B3 to -4f, NK to 4f, HP to -3f, HOLD to 1f, TP to -20f, TC to 1f, TS to 24f, TW_ to 0.35f,
+        *feet(20.6f, 3.4f, 0f, -64f, 19.6f, -3.6f, 0f, -64f, -3.6f, 5.6f, 0f, 0f, -3.6f, -5.6f, 0f, 0f))
 
-    /** The loaf: everything tucked in, eyes half shut. */
-    val LOAF = LIE.with(PZ to 6.2f, B1 to -4f, B2 to -2f, B3 to 5f, NK to 14f, HP to -6f, LID to 0.62f, EAR to 3f, TS to 27f, TW_ to 0.12f,
-        *feet(9.4f, 2.4f, 0.6f, -70f, 9.0f, -2.6f, 0.6f, -70f, -2.8f, 5.0f, 0f, 0f, -2.8f, -5.0f, 0f, 0f))
+    /** Settled for good: rounder, forearms together, eyes half shut. */
+    val LOAF = LIE.with(PX to -9.6f, PZ to 5.2f, PP to 9f, B1 to -5f, B2 to -11f, B3 to -7f, NK to 12f, HP to -6f, LID to 0.62f, EAR to 3f, TS to 27f, TW_ to 0.12f,
+        *feet(18.8f, 2.7f, 0f, -64f, 18.2f, -2.9f, 0f, -64f, -3.4f, 5.2f, 0f, 0f, -3.4f, -5.2f, 0f, 0f))
 
     /** Asleep, wound up like a snail. */
     val CURL = Pose(PX to -4.6f, PY to -7f, PZ to 4.6f, PP to 0f, PR to 39.7f, B1 to -13.7f, B2 to -39.4f, B3 to -45f, S1 to 33.5f, S2 to 38.9f, S3 to 39.7f, TW to 20.8f,

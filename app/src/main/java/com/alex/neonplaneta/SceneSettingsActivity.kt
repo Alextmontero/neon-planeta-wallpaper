@@ -36,6 +36,9 @@ abstract class SceneSettingsActivity : Activity() {
     protected abstract val listTitle: String
     protected abstract val listNote: String
     protected open val lights = true
+    /** What can be painted; a section of its own near the top. */
+    protected open fun colours(col: LinearLayout) {}
+    protected lateinit var picture: ImageView
     /** Rows of the scene's own, under "Animación". */
     protected open fun extras(col: LinearLayout) {}
 
@@ -66,6 +69,7 @@ abstract class SceneSettingsActivity : Activity() {
                 override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
             }
             clipToOutline = true
+            picture = this
         }, LinearLayout.LayoutParams(dp(110), dp(236)))
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, 0, 0) }
         side.addView(text(how, 15f, theme.soft))
@@ -73,6 +77,10 @@ abstract class SceneSettingsActivity : Activity() {
         side.addView(button("Aplicar fondo") { Catalog.ALL.firstOrNull { it.service == service }?.let { Catalog.apply(this, it) } })
         top.addView(side, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         col.addView(top)
+
+        val paints = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        colours(paints)
+        if (paints.childCount > 0) { col.addView(header("Colores")); col.addView(paints) }
 
         col.addView(header(listTitle))
         col.addView(note(listNote))
@@ -182,7 +190,7 @@ abstract class SceneSettingsActivity : Activity() {
         return box
     }
 
-    protected fun switchRow(label: String, sub: String, key: String, def: Boolean, subView: TextView? = null): View {
+    protected fun switchRow(label: String, sub: String, key: String, def: Boolean, subView: TextView? = null, then: () -> Unit = {}): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(text(label, 16f, theme.ink))
@@ -193,9 +201,64 @@ abstract class SceneSettingsActivity : Activity() {
             contentDescription = label
             thumbTintList = ColorStateList.valueOf(theme.accent)
             trackTintList = ColorStateList.valueOf(theme.track)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(prefix + key, on).apply() }
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(prefix + key, on).apply(); then() }
         })
         return row
+    }
+
+    protected class Choice(val id: Int, val name: String, val colours: IntArray, val kind: Int)
+
+    /** A row of dabs of colour; the last one, if [own], opens the mixing of a colour of one's own. */
+    protected fun dabs(label: String, key: String, list: List<Choice>, own: Boolean, then: () -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(4)) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val name = text("", 15f, theme.grey)
+        top.addView(text(label, 16f, theme.ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)); top.addView(name)
+        box.addView(top)
+        val all = if (own) list + Choice(CatColours.OWN, "A tu gusto", intArrayOf(theme.paper), CatColours.Dab.PLUS) else list
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val views = ArrayList<CatColours.Dab>()
+        fun show() { val now = prefs.getInt(prefix + key, 0); for ((i, v) in views.withIndex()) v.on = all[i].id == now; name.text = all.firstOrNull { it.id == now }?.name ?: "" }
+        var line = LinearLayout(this)
+        for ((n, c) in all.withIndex()) {
+            // six to a row, so that all of them are in sight
+            if (n % 6 == 0) { line = LinearLayout(this); grid.addView(line) }
+            val v = CatColours.Dab(this, c.colours, c.kind, theme.accent, theme.track)
+            v.contentDescription = "$label: ${c.name}"; v.isClickable = true
+            v.setOnClickListener {
+                if (c.id == CatColours.OWN) mix(label, prefix + key, list) { show(); then() }
+                else { prefs.edit().putInt(prefix + key, c.id).apply(); show(); then() }
+            }
+            views.add(v); line.addView(v, LinearLayout.LayoutParams(dp(52), dp(52)))
+        }
+        show()
+        box.addView(grid)
+        return box
+    }
+
+    /** Tone, strength and lightness, seen at once in the small picture. */
+    private fun mix(label: String, key: String, list: List<Choice>, then: () -> Unit) {
+        val before = prefs.getInt(key, 0); val beforeOwn = prefs.getInt(key + "_own", 0); val hadOwn = prefs.contains(key + "_own")
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(if (hadOwn) beforeOwn else list.firstOrNull { it.id == before }?.colours?.get(0) ?: list[0].colours[0], hsv)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(18), dp(22), dp(6)); }
+        col.addView(TextView(this).apply { text = "$label a tu gusto"; textSize = 22f; typeface = face; setTextColor(theme.accent) })
+        val patch = View(this)
+        val plate = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
+        patch.background = plate
+        col.addView(patch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)).apply { topMargin = dp(12) })
+        fun put() { val c = android.graphics.Color.HSVToColor(hsv); plate.setColor(c); prefs.edit().putInt(key + "_own", c).putInt(key, CatColours.OWN).apply(); then() }
+        col.addView(slider("Tono", 360, hsv[0].toInt(), { "$it°" }) { hsv[0] = it.toFloat(); put() })
+        col.addView(slider("Intensidad", 100, (hsv[1] * 100).toInt(), { "$it %" }) { hsv[1] = it / 100f; put() })
+        col.addView(slider("Claridad", 100, (hsv[2] * 100).toInt(), { "$it %" }) { hsv[2] = it / 100f; put() })
+        put()
+        var kept = false
+        val d = android.app.AlertDialog.Builder(this).setView(col).setPositiveButton("Guardar") { _, _ -> kept = true }.setNegativeButton("Cancelar", null).create()
+        d.setOnDismissListener { if (!kept) { val e = prefs.edit().putInt(key, before); if (hadOwn) e.putInt(key + "_own", beforeOwn) else e.remove(key + "_own"); e.apply(); then() } }
+        d.window?.setDimAmount(0.25f); d.window?.setGravity(Gravity.BOTTOM)
+        d.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(theme.paper) }, dp(12)))
+        d.show()
+        for (w in listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE)) d.getButton(w)?.setTextColor(theme.accent)
     }
 
     private fun text(s: String, sp: Float, color: Int) = TextView(this).apply { text = s; textSize = sp; setTextColor(color); setPadding(0, dp(2), 0, dp(2)) }

@@ -21,7 +21,10 @@ class CatWallpaperService : SceneWallpaperService() {
         )
     }
 
-    override fun applyPrefs(r: SceneRenderer, p: SharedPreferences) { (r as CatRenderer).coat = p.getInt("cat_coat", 0) }
+    override fun applyPrefs(r: SceneRenderer, p: SharedPreferences) {
+        r as CatRenderer
+        r.coat = CatColours.coat(p); r.wall = CatColours.wall(p); r.floor = CatColours.floor(p); r.wood = CatColours.shelf(p); r.repainted()
+    }
 
     override fun hit(r: SceneRenderer, x: Float, y: Float): Hit {
         if ((r as CatRenderer).onCat(x, y)) return Hit.Next
@@ -41,8 +44,16 @@ class CatSettingsActivity : SceneSettingsActivity() {
     override val icons = "Los iconos son los de tu móvil: colócalos arriba, sobre las baldas."
     override val listTitle = "Alfombras"
     override val listNote = "Marca las que quieres ver y ordénalas con las flechas."
+    private val preview by lazy { CatColours.Preview(this) }
+    private fun repaint() { picture.setImageBitmap(preview.draw(prefs)) }
+    override fun colours(col: LinearLayout) {
+        repaint()
+        col.addView(dabs("Gato", "coat", CatColours.coatOrder.map { i -> val c = CatColours.coats[i]; Choice(i, c.name, c.dots, CatColours.kind(i)) }, false) { repaint() })
+        col.addView(dabs("Pared", "wall", CatColours.walls.mapIndexed { i, c -> Choice(i, c.name, intArrayOf(CatColours.shown(c.c)), 0) }, true) { repaint() })
+        col.addView(dabs("Suelo", "floor", CatColours.floors.mapIndexed { i, c -> Choice(i, c.name, intArrayOf(CatColours.shown(c.c)), 0) }, true) { repaint() })
+        col.addView(switchRow("Baldas a juego con el suelo", "Cambian de madera a la vez", "match", false) { repaint() })
+    }
     override fun extras(col: LinearLayout) {
-        col.addView(choice("Gato", "coat", listOf("Naranja", "Gris atigrado", "Blanco y negro", "Negro")))
         col.addView(switchRow("Gato despierto", "Pasea, salta, se asea y duerme por su cuenta (gasta algo más de batería)", "ambient", true))
     }
 }

@@ -16,7 +16,6 @@ import kotlin.math.sin
 class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
 
     private class Light(val dir: V3, val key: FloatArray, val sky: FloatArray, val ground: FloatArray, val rim: FloatArray, val dark: Float, val pen: Float)
-    private class Coat(val c: FloatArray, val mark: FloatArray, val iris: FloatArray)
 
     companion object {
         private const val SHELLS = 5
@@ -28,12 +27,6 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         private val RIM_DIR = V3(-0.7f, 0.5f, 0.6f).unit()
         private val LAMP = Light(V3(-1.9f, -2.3f, 2.55f).unit(), floatArrayOf(2.4f, 1.55f, 0.82f), floatArrayOf(0.22f, 0.18f, 0.155f), floatArrayOf(0.14f, 0.08f, 0.045f), floatArrayOf(0.75f, 0.48f, 0.26f), 0.72f, 0.10f)
         private val SUN = Light(V3(-0.80f, -0.45f, 0.75f).unit(), floatArrayOf(2.6f, 2.25f, 1.8f), floatArrayOf(0.46f, 0.51f, 0.60f), floatArrayOf(0.30f, 0.24f, 0.18f), floatArrayOf(0.55f, 0.58f, 0.62f), 0.74f, 0.030f)
-        private val COATS = arrayOf(
-            Coat(floatArrayOf(.52f, .215f, .060f, .255f, .070f, .014f, .80f, .70f, .58f, .42f, .17f, .14f), floatArrayOf(1f, 1f, 0f, 0f), floatArrayOf(.42f, .36f, .05f)),
-            Coat(floatArrayOf(.200f, .205f, .215f, .030f, .029f, .031f, .70f, .66f, .60f, .30f, .15f, .13f), floatArrayOf(1f, 1f, 0f, 0f), floatArrayOf(.30f, .42f, .09f)),
-            Coat(floatArrayOf(.018f, .016f, .016f, .010f, .009f, .009f, .80f, .76f, .70f, .40f, .18f, .16f), floatArrayOf(0f, 1.2f, 0f, 0f), floatArrayOf(.34f, .46f, .10f)),
-            Coat(floatArrayOf(.020f, .016f, .014f, .010f, .008f, .008f, .020f, .016f, .014f, .10f, .05f, .05f), floatArrayOf(0f, 0f, 0f, 0f), floatArrayOf(.60f, .42f, .04f)),
-        )
         private val SHELF = arrayOf(floatArrayOf(Room.SHELF1, -0.95f, 0.60f), floatArrayOf(Room.SHELF2, -0.60f, 0.95f))
 
         /** Position on the rug in widget units, or null. Same bend as rug.frag. */
@@ -51,6 +44,11 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     override val needsDepth = true
     override val neverBlack = true
     @Volatile var coat = 0
+    /** The paint of the wall, the floor and the shelves, against the one in the picture. */
+    @Volatile var wall = floatArrayOf(1f, 1f, 1f)
+    @Volatile var floor = floatArrayOf(1f, 1f, 1f)
+    @Volatile var wood = floatArrayOf(1f, 1f, 1f)
+    fun repainted() { calm = 0f }
     private val brain = CatBrain(System.nanoTime().toInt())
     /** Where the cat is on the design plane: x, y, radius for some of its parts. */
     @Volatile private var outline = FloatArray(0)
@@ -95,7 +93,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         tryProg("thread", "thread.vert", "thread.frag")
         tryProg("air", "quad.vert", "air.frag")
         tryProg("mote", "mote.vert", "mote.frag")
-        for (n in listOf("night", "day", "lamp", "sun")) texs[n] = tex("$n.webp")
+        for (n in listOf("night", "day", "lamp", "sun", "mask")) texs[n] = tex("$n.webp")
         texs["lut"] = lut("lut.png")
         moteVao = instanced(1 to 4)
         mesh(); balls(); rug(); thread(); hairs(); shade()
@@ -238,7 +236,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
         G.glUniform3f(p["uKey"], l.key[0] * k, l.key[1] * k, l.key[2] * k)
         G.glUniform3f(p["uSky"], l.sky[0], l.sky[1], l.sky[2])
-        G.glUniform3f(p["uGround"], l.ground[0], l.ground[1], l.ground[2])
+        // the floor lends the cat some of its colour
+        val f = floor; G.glUniform3f(p["uGround"], l.ground[0] * f[0].pow(0.5f), l.ground[1] * f[1].pow(0.5f), l.ground[2] * f[2].pow(0.5f))
         G.glUniform3f(p["uRim"], l.rim[0] * k, l.rim[1] * k, l.rim[2] * k)
         G.glUniform3f(p["uRimDir"], RIM_DIR.x, RIM_DIR.y, RIM_DIR.z)
     }
@@ -275,7 +274,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glDisable(G.GL_BLEND)
         val lamp = 1.28f * (1f - dayNow).pow(1.3f)
         var p = use("back")
-        bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D)
+        bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uMask", 3, texs["mask"]!!)
+        G.glUniform3fv(p["uWall"], 1, wall, 0); G.glUniform3fv(p["uFloor"], 1, floor, 0); G.glUniform3fv(p["uWood"], 1, wood, 0)
         G.glUniform1f(p["uT"], time)
         G.glUniform4f(p["uLight"], lamp, dayNow * DAY, life, 0f)
         rect(p, 0f, 0f, DW, DH)
@@ -383,7 +383,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0); G.glViewport(0, 0, sw, sh); G.glDisable(G.GL_DEPTH_TEST); G.glDisable(G.GL_BLEND)
         G.glClearColor(1f, 0f, 0f, 1f); G.glClear(G.GL_COLOR_BUFFER_BIT); say("borrado")
         val p = use("back")
-        bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D)
+        bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uMask", 3, texs["mask"]!!)
+        G.glUniform3fv(p["uWall"], 1, wall, 0); G.glUniform3fv(p["uFloor"], 1, floor, 0); G.glUniform3fv(p["uWood"], 1, wood, 0)
         G.glUniform4f(p["uLight"], 1f, 1f, 0f, 0f); rect(p, 0f, 0f, DW, DH); say("sala")
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
         val l = light()
@@ -392,9 +393,16 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         return s.toString() + "dia $dayNow"
     }
 
+    private val stops = FloatArray(8)
     private fun shadows(l: Light) {
         val p = use("shadow")
-        bind(p, "uShade", 0, shadeTex)
+        bind(p, "uShade", 0, shadeTex); bind(p, "uMask", 3, texs["mask"]!!)
+        // with the cat on a shelf, whatever of it hangs over the edge would leave a loose shadow on the wall, far below: none then
+        for (i in 0..1) {
+            val s = SHELF[i]; val on = ((brain.centre.z - 0.15f - s[0] + 0.12f) / 0.12f).coerceIn(0f, 1f)
+            stops[i * 4] = s[0]; stops[i * 4 + 1] = s[1] - 0.4f * on; stops[i * 4 + 2] = s[2] + 0.4f * on; stops[i * 4 + 3] = 0.226f + 1.5f * on
+        }
+        G.glUniform4fv(p["uShelf[0]"], 2, stops, 0)
         G.glUniformMatrix4fv(p["uSun"], 1, false, sun, 0)
         G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
         G.glUniform4fv(p["uBall[0]"], 16, brain.body.balls, 0)
@@ -427,7 +435,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     /** Between the two edges of the rug nothing of it is seen while it is under the rug. */
     private fun cat(l: Light) {
         fun cut(p: Prog) { if (brain.under) G.glUniform2f(p["uCut"], Room.RUG_FAR, Room.RUG_NEAR) else G.glUniform2f(p["uCut"], -1f, 99f) }
-        val c = COATS[coat.coerceIn(0, COATS.size - 1)]
+        val c = CatColours.coats[coat.coerceIn(0, CatColours.coats.size - 1)]
         G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDisable(G.GL_BLEND)
         var p = use("cat")
         bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
@@ -461,7 +469,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glDepthMask(true); G.glDisable(G.GL_DEPTH_TEST)
     }
 
-    private fun eyes(l: Light, c: Coat) {
+    private fun eyes(l: Light, c: CatColours.Coat) {
         val e = use("eye")
         bind(e, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D)
         G.glUniform4fv(e["uView"], 1, view, 0)

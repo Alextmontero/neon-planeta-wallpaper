@@ -1,6 +1,6 @@
 // Where the colours go, in the standing pose (cm). Returns linear colour.
 uniform vec3 uCoat[4];                // base, stripes, light parts, skin
-uniform vec4 uMark;                   // stripes, white, mask of the face, unused
+uniform vec4 uMark;                   // stripes, white, dark points (face, ears, legs, tail), patches
 const vec3 HEAD = vec3(18.7, 0.0, 29.3);
 vec3 coat(vec3 p, vec4 fur, out float white){
   float ay = abs(p.y);
@@ -30,6 +30,14 @@ vec3 coat(vec3 p, vec4 fur, out float white){
   float eyeRing = ss(0.50, 0.12, abs(length(vec3(h.x - 2.20, abs(h.y) - 1.64, h.z - 0.42)) - 1.36))*0.30;
   white = clamp(max(max(mz, bib), max(belly*0.8, sock))*uMark.y, 0.0, 1.0);
   vec3 c = mix(uCoat[0]*(1.0 + 0.16*w2 + 0.10*w1), uCoat[1], clamp(s*uMark.x, 0.0, 1.0));
+  // points: the cold parts of the body are dark
+  float pt = max(ss(-0.9, 1.5, h.x + w2*0.3)*ss(2.6, 1.3, h.z)*head, max(ss(15.0, 7.0, p.z + w1)*float(p.x > 4.0 || p.x < -8.0), max(ss(-18.5, -23.0, p.x + w1), fur.w)));
+  c = mix(c, uCoat[1]*(1.0 + 0.2*w2), clamp(pt*uMark.z, 0.0, 1.0));
+  // patches of two colours over white
+  if (uMark.w > 0.0) {
+    float n1 = noise3(p*0.155 + vec3(3.0, 11.0, 1.0)), n2 = noise3(p*0.17 + vec3(23.0, 4.0, 9.0));
+    c = mix(c, vec3(0.52, 0.205, 0.055)*(1.0 + 0.2*w2), ss(0.50, 0.53, n1 + w2*0.02)*uMark.w); c = mix(c, vec3(0.022, 0.018, 0.017), ss(0.54, 0.57, n2 + w2*0.02)*uMark.w);
+  }
   c = mix(c, uCoat[2], max(white, eyeRing*uMark.x));
   c = mix(c, uCoat[3], fur.z*0.85);
   return c;
