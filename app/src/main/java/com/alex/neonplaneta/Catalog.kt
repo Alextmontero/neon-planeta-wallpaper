@@ -55,7 +55,7 @@ object Catalog {
         WallpaperStyle(
             id = "gato",
             name = "El gato",
-            tagline = "Tócalo y le da la vuelta a la alfombra",
+            tagline = "Tócalo y su ovillo teje otro widget",
             preview = R.drawable.cat_thumb,
             accent = 0xFFE08A3C.toInt(),
             service = CatWallpaperService::class.java,

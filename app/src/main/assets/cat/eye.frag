@@ -1,9 +1,10 @@
 in vec3 vS; in vec3 vN; in vec3 vW; out vec4 o;
-uniform sampler3D uLut; uniform vec3 uKeyDir, uKey, uSky, uGround;
+uniform sampler3D uLut; uniform vec2 uCut; uniform vec3 uKeyDir, uKey, uSky, uGround;
 uniform vec4 uGaze;       // direction of the look (head axes), pupil 0 slit .. 1 round
 uniform vec4 uLid;        // upper, lower lid (0 open .. 1 shut), side (+1 left), glow in the dark
 uniform vec3 uIris, uLidCol;
 void main(){
+  if (vW.y < uCut.x && vW.y > uCut.y) discard;
   vec3 s = normalize(vS), N = normalize(vN), V = normalize(vec3(0.0, 0.0, 2.45) - vW);
   float side = uLid.z;
   // a wide, round opening, tilted up a little towards the ear

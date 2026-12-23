@@ -61,6 +61,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     private var catVao = 0; private var catCount = 0
     private var ballVao = 0; private var ballCount = 0
     private var rugVao = 0; private var rugCount = 0
+    private var threadVao = 0; private var threadBuf = 0
+    private val threadData = ByteBuffer.allocateDirect(Yarn.POINTS * 40).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private var hairVao = 0; private var hairCount = 0
     private var shadeTex = 0; private var shadeFbo = 0
     private var moteVao = IntArray(2)
@@ -88,12 +90,14 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         if (!tryProg("cat", "cat.vert", "cat.frag")) tryProg("cat", "cat.vert", "cat_plain.frag")
         tryProg("eye", "eye.vert", "eye.frag")
         tryProg("hair", "hair.vert", "hair.frag")
+        tryProg("yarn", "yarn.vert", "yarn.frag")
+        tryProg("thread", "thread.vert", "thread.frag")
         tryProg("air", "quad.vert", "air.frag")
         tryProg("mote", "mote.vert", "mote.frag")
         for (n in listOf("night", "day", "lamp", "sun")) texs[n] = tex("$n.webp")
         texs["lut"] = lut("lut.png")
         moteVao = instanced(1 to 4)
-        mesh(); balls(); rug(); hairs(); shade()
+        mesh(); balls(); rug(); thread(); hairs(); shade()
     }
 
     private fun buffer(target: Int, bytes: ByteBuffer, size: Int) {
@@ -146,6 +150,15 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         buffer(G.GL_ARRAY_BUFFER, floats(v), v.size * 4)
         G.glEnableVertexAttribArray(0); G.glVertexAttribPointer(0, 2, G.GL_FLOAT, false, 0, 0)
         buffer(G.GL_ELEMENT_ARRAY_BUFFER, shorts(ix), ix.size * 2)
+    }
+
+    private fun thread() {
+        threadVao = vao()
+        val b = IntArray(1); G.glGenBuffers(1, b, 0); threadBuf = b[0]
+        G.glBindBuffer(G.GL_ARRAY_BUFFER, threadBuf)
+        G.glBufferData(G.GL_ARRAY_BUFFER, Yarn.POINTS * 40, null, G.GL_STREAM_DRAW)
+        G.glEnableVertexAttribArray(0); G.glVertexAttribPointer(0, 4, G.GL_FLOAT, false, 20, 0)
+        G.glEnableVertexAttribArray(1); G.glVertexAttribPointer(1, 1, G.GL_FLOAT, false, 20, 16)
     }
 
     private fun hairs() {
@@ -205,7 +218,9 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         brain.beat += (beat - brain.beat) * min(1f, dt * 14f)
         if (alive || !still()) brain.step(dt)
         val q = brain.body.balls
-        val o = FloatArray(8 * 3)
+        val o = FloatArray(9 * 3)
+        // the ball of yarn answers as well
+        val yb = brain.yarn.at; o[24] = 720f + FOC * yb.x / yb.y; o[25] = HOR + FOC * (Room.EYE - yb.z) / yb.y; o[26] = FOC * Yarn.R / yb.y + 14f
         for (i in 0 until 8) {
             val k = intArrayOf(0, 1, 2, 3, 4, 5, 10, 11)[i] * 4
             o[i * 3] = 720f + FOC * q[k] / q[k + 1]; o[i * 3 + 1] = HOR + FOC * (Room.EYE - q[k + 2]) / q[k + 1]; o[i * 3 + 2] = FOC * q[k + 3] / q[k + 1]
@@ -271,18 +286,32 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
             G.glUniform4f(p["uEdge"], Room.RUG_X, Room.RUG_FAR, Room.RUG_NEAR, 0.016f)
             rect(p, 0f, 1650f, DW, 1130f)
         }
-        p = use("rug")
-        G.glUniform4fv(p["uView"], 1, view, 0)
-        bind(p, "uCur", 0, curTex); bind(p, "uNext", 1, nextTex); bind(p, "uLampOn", 2, texs["lamp"]!!); bind(p, "uSunOn", 3, texs["sun"]!!); bind(p, "uLut", 4, texs["lut"]!!, G.GL_TEXTURE_3D)
-        G.glUniform1f(p["uWave"], if (switching) brain.wave else -1f)
-        G.glUniform4f(p["uLight"], lamp, dayNow * DAY, life, 0f)
-        G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
-        G.glBindVertexArray(rugVao)
-        G.glDrawElements(G.GL_TRIANGLES, rugCount, G.GL_UNSIGNED_SHORT, 0)
-
+        val under = brain.under
+        // when it goes under the rug the cat is behind it, and in front once it is coming out on our side
+        val ahead = brain.ahead
+        if (under && has("shadow")) shadows(l)
+        if (under && !ahead) {
+            if (has("cat")) cat(l, Room.RUG_NEAR)
+        } else if (under) {
+            rugDraw(l, lamp, 1)
+            if (has("cat")) cat(l, Room.RUG_NEAR + 0.22f)
+            G.glClear(G.GL_DEPTH_BUFFER_BIT)
+        }
+        G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDisable(G.GL_DEPTH_TEST)
+        rugDraw(l, lamp, 0)
+        val ball = has("yarn") && has("thread")
+        if (ball) { threadDraw(l, lamp); ballDraw(l, lamp, true) }
         // what the cat takes from the light: on the wall, on each shelf, on the floor
-        if (has("shadow")) shadows(l)
-        if (has("cat")) cat(l)
+        if (!under || ahead) {
+            if (!under && has("shadow")) shadows(l)
+            if (has("cat")) cat(l, Room.RUG_NEAR)
+        }
+        if (ball) {
+            G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
+            G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(false)
+            ballDraw(l, lamp, false)
+            G.glDepthMask(true); G.glDisable(G.GL_DEPTH_TEST)
+        }
 
         // the air of the room, with the light standing in it
         if (has("air")) {
@@ -304,6 +333,46 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         }
     }
 
+    private fun lit(p: Prog, l: Light, lamp: Float) {
+        G.glUniform4fv(p["uView"], 1, view, 0)
+        bind(p, "uLampOn", 2, texs["lamp"]!!); bind(p, "uSunOn", 3, texs["sun"]!!); bind(p, "uLut", 4, texs["lut"]!!, G.GL_TEXTURE_3D)
+        G.glUniform4f(p["uLight"], lamp, dayNow * DAY, life, 0f)
+        G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
+    }
+
+    /** [part] 0: the rug; 1: the dark below its near edge when something lifts it. */
+    private fun rugDraw(l: Light, lamp: Float, part: Int) {
+        val p = use("rug")
+        lit(p, l, lamp)
+        bind(p, "uCur", 0, curTex); bind(p, "uNext", 1, nextTex)
+        G.glUniform1f(p["uWeave"], if (switching) brain.weaving else -1f)
+        G.glUniform1f(p["uLag"], brain.weaveLag); G.glUniform1f(p["uYarn"], if (brain.byThread) 1f else 0f)
+        G.glUniform1fv(p["uPath[0]"], Yarn.ROWS, brain.weavePath, 0)
+        G.glUniform1f(p["uUnder"], if (brain.under) 1f else 0f); G.glUniform4fv(p["uBall[0]"], 16, brain.body.balls, 0)
+        G.glUniform1f(p["uCurtain"], part.toFloat())
+        G.glBindVertexArray(rugVao)
+        G.glDrawElements(G.GL_TRIANGLES, rugCount, G.GL_UNSIGNED_SHORT, 0)
+    }
+
+    private fun threadDraw(l: Light, lamp: Float) {
+        lit(use("thread"), l, lamp)
+        threadData.clear(); threadData.put(brain.yarn.strip); threadData.position(0)
+        G.glBindVertexArray(threadVao); G.glBindBuffer(G.GL_ARRAY_BUFFER, threadBuf)
+        G.glBufferData(G.GL_ARRAY_BUFFER, Yarn.POINTS * 40, threadData, G.GL_STREAM_DRAW)
+        G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, Yarn.POINTS * 2)
+    }
+
+    private fun ballDraw(l: Light, lamp: Float, shadow: Boolean) {
+        val p = use("yarn"); val a = brain.yarn.at; val q = brain.yarn.rot
+        lit(p, l, lamp)
+        val x = 720f + FOC * a.x / a.y; val y = HOR + FOC * (Room.EYE - a.z) / a.y; val k = FOC * Yarn.R / a.y
+        G.glUniform4f(p["uAt"], a.x, a.y, a.z, Yarn.R); G.glUniform4f(p["uRot"], q.w, q.x, q.y, q.z)
+        G.glUniform1f(p["uFloor"], if (abs(a.x) < Room.RUG_X && a.y > Room.RUG_NEAR && a.y < Room.RUG_FAR) 0.0085f else 0.002f)
+        G.glUniform1f(p["uShadow"], if (shadow) 1f else 0f)
+        G.glUniform1f(p["uDepth"], (a.y - 0.03f - 3.1f) / 3.1f * 2f - 1f)
+        if (shadow) rect(p, x - k * 2.4f, y - k * 2f, k * 7f, k * 5f) else rect(p, x - k * 1.3f, y - k * 1.3f, k * 2.6f, k * 2.6f)
+    }
+
     override fun diagnose(): String {
         val s = StringBuilder()
         fun say(n: String) { s.append(n).append(' ').append(brightest()).append(" (gl ").append(G.glGetError()).append("), ") }
@@ -315,7 +384,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
         val l = light()
         if (has("shadow")) { shadows(l); say("sombras") }
-        if (has("cat")) { cat(l); say("gato") }
+        if (has("cat")) { cat(l, Room.RUG_NEAR); say("gato") }
         return s.toString() + "dia $dayNow"
     }
 
@@ -351,20 +420,22 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glDrawElements(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0)
     }
 
-    private fun cat(l: Light) {
+    /** Between the wall edge of the rug and [near] nothing of it is seen while it is under the rug. */
+    private fun cat(l: Light, near: Float) {
+        fun cut(p: Prog) { if (brain.under) G.glUniform2f(p["uCut"], Room.RUG_FAR, near) else G.glUniform2f(p["uCut"], -1f, 99f) }
         val c = COATS[coat.coerceIn(0, COATS.size - 1)]
         G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDisable(G.GL_BLEND)
         var p = use("cat")
         bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
         G.glUniform4fv(p["uView"], 1, view, 0)
-        G.glUniform1i(p["uDepthOnly"], 0)
+        G.glUniform1i(p["uDepthOnly"], 0); cut(p)
         lights(p, l)
         G.glUniform3fv(p["uCoat[0]"], 4, c.c, 0); G.glUniform4fv(p["uMark"], 1, c.mark, 0)
         G.glUniform3f(p["uGust"], 0f, 0f, 0f); G.glUniform1f(p["uShut"], brain.lidUp)
         G.glBindVertexArray(catVao)
         G.glDrawElements(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0)
 
-        if (has("eye")) eyes(l, c)
+        if (has("eye")) { cut(use("eye")); eyes(l, c) }
 
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDepthMask(false)
         p = use("cat")
@@ -377,7 +448,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         val h = use("hair")
         G.glUniform4fv(h["uView"], 1, view, 0)
         G.glUniform4fv(h["uBone[0]"], 96, brain.body.out, 0)
-        G.glUniform1f(h["uT"], time)
+        G.glUniform1f(h["uT"], time); cut(h)
         val w = 0.55f + 0.30f * dayNow
         G.glUniform3f(h["uCol"], w, w * 0.94f, w * 0.84f)
         G.glBindVertexArray(hairVao)
