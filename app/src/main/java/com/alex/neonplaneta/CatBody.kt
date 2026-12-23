@@ -140,7 +140,7 @@ class CatBody {
      */
     fun solve(p: Pose, at: V3, yaw: Float, feet: Array<V3>, fyaw: FloatArray, fpitch: FloatArray, breath: Float, dt: Float, t: Float, sway: Float, floorZ: Float) {
         hNow = dt
-        val base = Quat.yaw(yaw); val front = yaw + bow; yaw0 = front; p0roll = p[Pose.PR] * D
+        val base = Quat.yaw(yaw); val front = yaw + bow; yaw0 = front; yawH = yaw; p0roll = p[Pose.PR] * D
         val pel = at + base.turn(V3(p[Pose.PX], p[Pose.PY], p[Pose.PZ]))
         val rp = Quat.yaw(yaw + p[Pose.PYAW] * D) * Quat.pitch(p[Pose.PP] * D) * Quat.roll(p[Pose.PR] * D)
         set(0, rp, pel)
@@ -231,10 +231,22 @@ class CatBody {
         val side = (if (fore) pr else pr * Quat.roll(p0roll * 1.15f)).turn(LAT)
         val fwd = (if (fore) side.cross(u) else u.cross(side)).unit() + side * (s * (if (fore) 0.10f + 0.25f * up else 0.17f))
         // and it never flips from one side to the other: a knee takes its time to come round
-        val k = (if (fore) 0 else 2) + (if (s > 0) 0 else 1); val aim = perp(u, fwd); val was = knee[k]
-        val n = if (was == null) aim else { val o = perp(u, was); val q = min(1f, hNow * 13f); val m = o.mix(aim, q); if (m.len() < 0.2f) perp(u, o + side * (0.4f * s)) else perp(u, m) }
-        knee[k] = n
-        val mid = top + u * (l1 * c) + n * (l1 * sqrt(max(0f, 1 - c * c)))
+        // (kept as seen from the body, so that it comes along when the cat turns round)
+        val k = (if (fore) 0 else 2) + (if (s > 0) 0 else 1); val aim = perp(u, fwd); val own = Quat.yaw(if (fore) yaw0 else yawH); val was = knee[k]?.let { own.turn(it) }
+        var n = if (was == null) aim else { val o = perp(u, was); val q = min(1f, hNow * 13f); val m = o.mix(aim, q); if (m.len() < 0.2f) perp(u, o + side * (0.4f * s)) else perp(u, m) }
+        knee[k] = own.inv().turn(n)
+        val bend = l1 * sqrt(max(0f, 1 - c * c))
+        if (!fore) {
+            // there is a belly between the knees: the more a knee comes up, the further out it has to go
+            val o = u.cross(n).let { if (it.dot(side) * s < 0) it * -1f else it }
+            val m0 = top + u * (l1 * c)
+            fun at(f: Float) = m0 + n * (bend * cos(f)) + o * (bend * sin(f))
+            var lo = 0f; var hi = 1.15f
+            if (inside(at(0f), s) > 0f) { for (q in 0 until 7) { val f = (lo + hi) / 2; if (inside(at(f), s) > 0f) lo = f else hi = f } } else hi = 0f
+            val i = k - 2; open[i] += (hi - open[i]) * min(1f, hNow * (if (hi > open[i]) 30f else 9f))
+            n = n * cos(open[i]) + o * sin(open[i])
+        }
+        val mid = top + u * (l1 * c) + n * bend
         val end = top + u * l
         bone(b, top, mid, J[b], J[b + 1], n, u, fore)
         bone(b + 1, mid, end, J[b + 1], J[b + 2], n, u, fore)
@@ -245,11 +257,24 @@ class CatBody {
         val rel = rf.inv() * flat
         set(b + 3, rf * rel.part(air), on(b + 2, J[b + 3]))
     }
+    /** How far a knee on side [s] still is from being clear of the trunk, or below zero when it is. */
+    private fun inside(p: V3, s: Float): Float {
+        var most = -9f
+        for (b in 0..1) {
+            val q = R[b].inv().turn(p - T[b]) + J[b]
+            // behind the loins the hips carry the thigh; ahead of them, the flank does
+            val here = if (b == 0) 1f - ((q.x + 9f) / 3f).coerceIn(0f, 1f) else ((q.x + 12f) / 3f).coerceIn(0f, 1f)
+            val h = ((q.z - 9.5f) / 6.5f).coerceIn(0f, 1f); val need = 2.4f + 4.0f * h * h * (3 - 2 * h)
+            most = max(most, need * here - q.y * s - 9f * (1f - here))
+        }
+        return most
+    }
+    private val open = FloatArray(2)
     var groundZ = 0f
     private val knee = arrayOfNulls<V3>(4); private var hNow = 0.016f
     /** How far the shoulders are turned from the hips (radians, positive to the left). */
     var bow = 0f
-    private var yaw0 = 0f; private var p0roll = 0f
+    private var yaw0 = 0f; private var yawH = 0f; private var p0roll = 0f
     /** Where each shoulder blade is, from its resting place (forward, side, up). */
     val blade = Array(2) { V3(0f, 0f, 0f) }
     /** Flicks of the tail: when each one began, how strong, and from which segment on. */

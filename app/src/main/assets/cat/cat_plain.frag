@@ -1,9 +1,10 @@
 // The cat for a graphics chip that does not take the full coat: same fur, simpler markings, no shadow on itself.
 in vec3 vR; in vec3 vN; in vec3 vT; in vec3 vW; in vec4 vF; in float vH; in vec3 vC; out vec4 o;
 uniform sampler3D uLut; uniform float uShells; uniform int uDepthOnly;
-uniform vec3 uKeyDir, uKey, uSky, uGround; uniform vec3 uCoat[4]; uniform vec4 uMark;
+uniform vec2 uCut; uniform vec3 uKeyDir, uKey, uSky, uGround; uniform vec3 uCoat[4]; uniform vec4 uMark;
 void main(){
   if (uDepthOnly == 1) { o = vec4(1.0); return; }
+  if (vW.y < uCut.x && vW.y > uCut.y) discard;      // that part is under the rug
   vec3 N = normalize(vN); float a = 1.0;
   if (uShells > 0.5) {
     if (vF.x < 0.012) discard;
