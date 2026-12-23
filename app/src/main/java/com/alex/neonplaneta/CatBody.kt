@@ -104,6 +104,8 @@ class CatBody {
         const val SCALE = 0.0112f            // metres per cat centimetre: a cat slightly larger than life
         const val BONES = 32
         const val D = (PI / 180).toFloat()
+        // how the bend of the back is shared out between loins, waist and chest
+        const val F1 = 0.30f; const val F2 = 0.38f; const val F3 = 0.32f
         private fun v(x: Float, y: Float, z: Float) = V3(x, y, z)
         // joints in the standing pose, in the order of cat.bin
         val J = arrayOf(v(-13.5f, 0f, 20.5f), v(-8f, 0f, 20.8f), v(-1.5f, 0f, 20.8f), v(4.5f, 0f, 20.6f), v(9.8f, 0f, 22.6f), v(13.6f, 0f, 25.6f), v(16.6f, 0f, 28f),
@@ -137,19 +139,21 @@ class CatBody {
      * each foot is now, [fyaw] and [fpitch] how it is turned; [look] the direction of the head, or null to keep the pose's.
      */
     fun solve(p: Pose, at: V3, yaw: Float, feet: Array<V3>, fyaw: FloatArray, fpitch: FloatArray, breath: Float, dt: Float, t: Float, sway: Float, floorZ: Float) {
-        val base = Quat.yaw(yaw); yaw0 = yaw; p0roll = p[Pose.PR] * D
+        hNow = dt
+        val base = Quat.yaw(yaw); val front = yaw + bow; yaw0 = front; p0roll = p[Pose.PR] * D
         val pel = at + base.turn(V3(p[Pose.PX], p[Pose.PY], p[Pose.PZ]))
         val rp = Quat.yaw(yaw + p[Pose.PYAW] * D) * Quat.pitch(p[Pose.PP] * D) * Quat.roll(p[Pose.PR] * D)
         set(0, rp, pel)
-        val r1 = rp * Quat.of(p[Pose.S1] * D, p[Pose.B1] * D, p[Pose.TW] * D / 3)
+        // the back bends towards where the shoulders look, whatever its slope: each joint takes its share
+        val r1 = Quat.yaw(bow * F1) * rp * Quat.of(p[Pose.S1] * D, p[Pose.B1] * D, p[Pose.TW] * D / 3)
         set(1, r1, on(0, J[1]))
-        val r2 = r1 * Quat.of(p[Pose.S2] * D, (p[Pose.B2] + breath * 0.6f) * D, p[Pose.TW] * D / 3)
+        val r2 = Quat.yaw(bow * F2) * r1 * Quat.of(p[Pose.S2] * D, (p[Pose.B2] + breath * 0.6f) * D, p[Pose.TW] * D / 3)
         set(2, r2, on(1, J[2]))
-        val r3 = r2 * Quat.of(p[Pose.S3] * D, (p[Pose.B3] - breath * 0.9f) * D, p[Pose.TW] * D / 3)
+        val r3 = Quat.yaw(bow * F3) * r2 * Quat.of(p[Pose.S3] * D, (p[Pose.B3] - breath * 0.9f) * D, p[Pose.TW] * D / 3)
         set(3, r3, on(2, J[3]))
         // the head keeps its own direction and the neck shares out the difference
         val free = r3 * Quat.of(p[Pose.HY] * D, p[Pose.HP] * D, p[Pose.HR] * D)
-        val held = Quat.yaw(yaw + p[Pose.HY] * D) * Quat.pitch(p[Pose.HP] * D) * Quat.roll(p[Pose.HR] * D)
+        val held = Quat.yaw(front + p[Pose.HY] * D) * Quat.pitch(p[Pose.HP] * D) * Quat.roll(p[Pose.HR] * D)
         val rel0 = free.inv() * held
         val want = free * rel0.part(p[Pose.HOLD])
         val rel = r3.inv() * want
@@ -226,7 +230,10 @@ class CatBody {
         // (lying on one hip the legs fold flat on the floor)
         val side = (if (fore) pr else pr * Quat.roll(p0roll * 1.15f)).turn(LAT)
         val fwd = (if (fore) side.cross(u) else u.cross(side)).unit() + side * (s * (if (fore) 0.10f + 0.25f * up else 0.17f))
-        val n = perp(u, fwd)
+        // and it never flips from one side to the other: a knee takes its time to come round
+        val k = (if (fore) 0 else 2) + (if (s > 0) 0 else 1); val aim = perp(u, fwd); val was = knee[k]
+        val n = if (was == null) aim else { val o = perp(u, was); val q = min(1f, hNow * 13f); val m = o.mix(aim, q); if (m.len() < 0.2f) perp(u, o + side * (0.4f * s)) else perp(u, m) }
+        knee[k] = n
         val mid = top + u * (l1 * c) + n * (l1 * sqrt(max(0f, 1 - c * c)))
         val end = top + u * l
         bone(b, top, mid, J[b], J[b + 1], n, u, fore)
@@ -239,6 +246,9 @@ class CatBody {
         set(b + 3, rf * rel.part(air), on(b + 2, J[b + 3]))
     }
     var groundZ = 0f
+    private val knee = arrayOfNulls<V3>(4); private var hNow = 0.016f
+    /** How far the shoulders are turned from the hips (radians, positive to the left). */
+    var bow = 0f
     private var yaw0 = 0f; private var p0roll = 0f
     /** Where each shoulder blade is, from its resting place (forward, side, up). */
     val blade = Array(2) { V3(0f, 0f, 0f) }
