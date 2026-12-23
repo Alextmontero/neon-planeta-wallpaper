@@ -5,7 +5,6 @@ uniform vec4 uRot;                    // how it has rolled (w x y z)
 uniform float uFloor, uShadow;        // height of what it lies on; 1: only the shadow
 uniform sampler2D uLampOn, uSunOn; uniform sampler3D uLut;
 uniform vec4 uLight; uniform vec3 uKeyDir;
-const vec3 AXIS[6] = vec3[6](vec3(0.36, 0.48, 0.80), vec3(-0.80, 0.60, 0.0), vec3(0.60, -0.64, 0.48), vec3(0.0, 0.28, -0.96), vec3(0.96, 0.20, -0.196), vec3(-0.48, -0.60, 0.64));
 vec3 back(vec3 v){ vec3 u = -uRot.yzw; return v + 2.0*cross(u, cross(u, v) + uRot.x*v); }
 void main(){
   vec3 e = vec3(0.0, 0.0, EYE), d = vec3((vP.x - 720.0)/FOC, 1.0, -(vP.y - HOR)/FOC);
@@ -19,7 +18,7 @@ void main(){
   vec3 n = normalize(m + d*(-B - sqrt(D))/A), q = back(n);
   // wound in bundles, each across the last one
   float best = -9.0, who = 0.0, la = 0.0;
-  for (int i = 0; i < 6; i++) { vec3 a = AXIS[i]; float l = dot(q, a), k = sin(dot(q, a.yzx)*4.3 + float(i)*2.4) - 2.0*ss(0.35, 0.80, abs(l)); if (k > best) { best = k; who = float(i); la = l; } }
+  for (int i = 0; i < 6; i++) { float j = float(i); vec3 a = normalize(vec3(sin(j*2.1 + 0.4), cos(j*1.7 + 0.9), sin(j*3.3 + 1.2))); float l = dot(q, a), k = sin(dot(q, a.yzx)*4.3 + float(i)*2.4) - 2.0*ss(0.35, 0.80, abs(l)); if (k > best) { best = k; who = float(i); la = l; } }
   float r = asin(clamp(la, -1.0, 1.0))*7.0 + who*0.37, f = fract(r), id = floor(r);
   float cord = sqrt(max(1.0 - pow(abs(f - 0.5)*2.0, 2.0), 0.0));
   float dab = 0.5 + 0.5*sin(q.x*9.0 + 2.0*sin(q.y*7.0 + who) + q.z*6.0);
