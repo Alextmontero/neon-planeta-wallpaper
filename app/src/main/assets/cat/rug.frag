@@ -16,8 +16,10 @@ void main(){
   // every knot is a small slanted stitch
   float st = abs(f.x - 0.5)*0.9 + f.y; float knot = 0.5 + 0.5*cos((f.y + abs(f.x - 0.5)*0.9)*6.2832);
   float gap = ss(0.0, 0.22, f.x)*ss(1.0, 0.78, f.x);
-  float yarn = 0.86 + 0.22*hash(id) + 0.10*(vnoise(k*vec2(0.10, 0.025)) - 0.5);
-  float tex_ = mix(1.0, (0.62 + 0.46*knot)*(0.74 + 0.30*gap), det)*yarn;
+  float yarn = 0.93 + 0.10*hash(id) + 0.10*(vnoise(k*vec2(0.10, 0.025)) - 0.5);
+  float tex_ = mix(1.0, (0.80 + 0.24*knot)*(0.88 + 0.14*gap), det)*yarn;
+  // and the brush that painted it: long dabs across, a little lighter, a little darker
+  vec2 b = t*vec2(16.0, 60.0) + vec2(vnoise(t*30.0), vnoise(t*30.0 + 9.0))*1.6; float dab = vnoise(b) + 0.5*vnoise(b*2.3 + 4.0) - 0.75; c *= 1.0 + dab*0.34; c += c.gbr*max(dab, 0.0)*0.06;
   c *= tex_;
   if (fr > 0.0) {
     float n = 46.0, q = t.x*n, i = floor(q), m = fract(q) - 0.5, L = fr/0.030; m += (hash(vec2(i, 2.0)) - 0.5)*0.7*L;

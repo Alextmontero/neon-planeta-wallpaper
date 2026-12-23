@@ -107,7 +107,7 @@ class CatBody {
         private fun v(x: Float, y: Float, z: Float) = V3(x, y, z)
         // joints in the standing pose, in the order of cat.bin
         val J = arrayOf(v(-13.5f, 0f, 20.5f), v(-8f, 0f, 20.8f), v(-1.5f, 0f, 20.8f), v(4.5f, 0f, 20.6f), v(9.8f, 0f, 22.6f), v(13.6f, 0f, 25.6f), v(16.6f, 0f, 28f),
-            v(17.6f, 2.5f, 32.2f), v(17.6f, -2.5f, 32.2f), v(-19.5f, 0f, 21.4f), v(-23.6f, 0f, 21.34f), v(-27.7f, 0f, 21.28f), v(-31.8f, 0f, 21.22f), v(-35.9f, 0f, 21.16f), v(-40f, 0f, 21.1f), v(-44.1f, 0f, 21.04f),
+            v(17.5f, 2.8f, 32.6f), v(17.5f, -2.8f, 32.6f), v(-19.5f, 0f, 21.4f), v(-23.6f, 0f, 21.34f), v(-27.7f, 0f, 21.28f), v(-31.8f, 0f, 21.22f), v(-35.9f, 0f, 21.16f), v(-40f, 0f, 21.1f), v(-44.1f, 0f, 21.04f),
             v(9.6f, 3.2f, 18.2f), v(7.6f, 3.9f, 12.7f), v(9f, 3.8f, 4.6f), v(10.2f, 3.8f, 1.5f), v(9.6f, -3.2f, 18.2f), v(7.6f, -3.9f, 12.7f), v(9f, -3.8f, 4.6f), v(10.2f, -3.8f, 1.5f),
             v(-14f, 3f, 19.2f), v(-11.1f, 4f, 12.1f), v(-18.2f, 3.8f, 7.5f), v(-16.9f, 3.8f, 1.6f), v(-14f, -3f, 19.2f), v(-11.1f, -4f, 12.1f), v(-18.2f, -3.8f, 7.5f), v(-16.9f, -3.8f, 1.6f))
         /** Where each foot touches the ground when standing. */

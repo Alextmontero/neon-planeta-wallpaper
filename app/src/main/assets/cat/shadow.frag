@@ -17,5 +17,5 @@ void main(){
   float ao = 1.0;
   for (int i = 0; i < 16; i++) { vec3 v = uBall[i].xyz - w; float l = length(v), q = clamp(dot(v, uPlane.xyz)/l, 0.0, 1.0)*min(uBall[i].w*uBall[i].w/(l*l), 1.0); ao *= 1.0 - 0.80*q; }
   float k = (1.0 - uDark*s*clamp(nl*3.0, 0.0, 1.0))*mix(1.0, ao, 0.85);
-  o = vec4(0.0, 0.0, 0.0, 1.0 - k);
+  o = vec4(vec3(0.050, 0.062, 0.095)*(1.0 - k), 1.0 - k);
 }
