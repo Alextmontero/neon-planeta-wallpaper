@@ -307,7 +307,8 @@ class CatBrain(seed: Int = 1) {
         if (low) {
             // head up, then the front, then the rump
             if (!hurry) hold(target.with(Pose.NK to 8f, Pose.HP to 0f, Pose.HY to 0f, Pose.HR to 0f, Pose.HOLD to 1f, Pose.LID to 0f), 0.9f, 0.55f)
-            free = false; plantNear()
+            val wound = target[Pose.PR] > 5f
+            free = false; plantNear(wound)
             hold(Postures.CROUCH.with(Pose.PZ to 13f, Pose.PP to 12f), if (hurry) 3.2f else 1.15f, if (hurry) 0.20f else 0.55f, Lead.CHEST)
         }
         if (sat) {
@@ -319,7 +320,8 @@ class CatBrain(seed: Int = 1) {
         if (hurry && sat) { var guard = 0f; while (pose[Pose.PZ] < 15.5f && guard < 0.5f) { yield(Unit); guard += dtNow } } else rest(if (hurry) 0.10f else 0.62f)
     }
 
-    private fun plantNear() { for (i in 0..3) { lift(i, if (hurry) 0.12f else 0.20f + 0.06f * i); stepH[i] = 0.5f } }
+    /** After lying down. Unless it was wound up, the hind feet are already under it and only have to push. */
+    private fun plantNear(wound: Boolean) { for (i in 0..3) if (i > 1 && !wound) { feet[i] = V3(feet[i].x, feet[i].y, at.z); swing[i] = -1f; planted[i] = 0f } else { lift(i, if (hurry) 0.12f else 0.20f + 0.06f * i); stepH[i] = 0.5f } }
 
     // ================================================================= scenes
 
@@ -740,7 +742,7 @@ class CatBrain(seed: Int = 1) {
         var v = 0f
         if (g != null) {
             val dx = g.x - at.x; val dy = g.y - at.y; val d = hypot(dx, dy)
-            val top = (if (fast) 104f else if (creep) 74f else 55f) * (0.55f + 0.45f * pace)
+            val top = (if (fast) 104f else if (creep) 74f else 45f) * (0.55f + 0.45f * pace)
             if (d < (if (fast) 4f else 1.8f)) { want = null; wantYaw = front; turnTo = front }
             else {
                 turnTo = atan2(dy, dx)
@@ -796,7 +798,7 @@ class CatBrain(seed: Int = 1) {
     private fun lag(dt: Float) { val x = slide.step(dt); val d = x - slid; slid = x; if (d != 0f && !air) at = V3(at.x + cos(yaw) * d, at.y + sin(yaw) * d, at.z) }
 
     // strides of 0.7 s at 0.6 m/s, as measured in real cats
-    private fun rhythm() = if (fast) 1.35f + speed / 88f else 0.74f + speed / 80f
+    private fun rhythm() = if (fast) 1.50f + speed / 70f else 0.72f + speed / 47f
     private fun duty() = if (fast) 0.48f else 0.62f
 
     private fun heading(i: Int) = if (i < 2) front else yaw
@@ -844,14 +846,16 @@ class CatBrain(seed: Int = 1) {
             // standing: the foot that is worst off moves first, one at a time, and small differences are left alone
             nextStep -= dt
             val busyFeet = swing.count { it >= 0f }
-            val rush = hurry || max(abs(turn), abs(turnHips)) > 0.7f || !slide.done
+            val rush = hurry || target[Pose.PZ] < 8f && pose[Pose.PZ] > 7f || max(abs(turn), abs(turnHips)) > 0.7f || !slide.done
             if (nextStep <= 0f && (busyFeet == 0 || busyFeet == 1 && rush)) {
                 var worst = -1; var most = 1f
                 // (a hind leg folded under the rump does not leave the floor until the rump is up)
-                val down = !sat() && pose[Pose.PP] > 26f && pose[Pose.PZ] < 14.5f
+                val down = !sat() && (pose[Pose.PP] > 26f || target[Pose.PZ] > 12.5f) && pose[Pose.PZ] < 14.5f
+                // on the way down the hind feet come under the belly before it gets there
+                val lying = target[Pose.PZ] < 8f && pose[Pose.PZ] > 7f
                 for (i in 0..3) if (swing[i] < 0f && !(down && i > 1) && (busyFeet == 0 || swing[i xor 1] < 0f)) {
                     val h = home(i, 0f); val d = hypot(h.x - feet[i].x, h.y - feet[i].y)
-                    val bad = max(d / (if (target === Postures.STAND) 4.6f else 2.3f), abs(heading(i) - fyaw[i]) / 0.42f)
+                    val bad = max(d / (if (target === Postures.STAND) 4.6f else 2.3f), abs(heading(i) - fyaw[i]) / 0.42f) * (if (lying && i > 1) 2.5f else 1f)
                     if (bad > most) { most = bad; worst = i }
                 }
                 if (worst >= 0) { lift(worst, if (hurry) 0.13f else (if (rush) 0.19f else 0.22f) + rnd.nextFloat() * 0.06f); nextStep = if (rush) 0.05f else 0.24f + rnd.nextFloat() * 0.16f }
@@ -884,12 +888,16 @@ class CatBrain(seed: Int = 1) {
                 feet[i] = apart(i, V3(from[i].x + (h.x - from[i].x) * e - sin(hd) * round, from[i].y + (h.y - from[i].y) * e + cos(hd) * round, max(at.z, from[i].z + (at.z - from[i].z) * e) + high * rise * (1f - 0.25f * k)))
                 fyaw[i] = fromYaw[i] + (hd - fromYaw[i]) * e
                 val bent = sin(min(1f, k * 1.18f) * PI.toFloat()).let { it * it * (3 - 2 * it) }
-                fpitch[i] = fromPitch[i] * (1 - ease(k / 0.7f)) + max(0f, (if (i < 2) 62f else 42f) * high / 3.9f - fromPitch[i] * 0.3f) * bent + pose[Pose.foot(i, 3)] * ease((k - 0.3f) / 0.7f)
+                if (i > 1) {
+                    // the paw is picked up trailing, heel first, and reaches out flat
+                    val q = min(1f, k / 0.66f); val up = sin(q * PI.toFloat()).let { it * it } * 11f - 5f * ease((k - 0.55f) / 0.3f) * (1f - ease((k - 0.85f) / 0.15f))
+                    fpitch[i] = fromPitch[i] * (1 - ease(k / 0.4f)) + up * min(1f, high / 2.6f)
+                } else fpitch[i] = fromPitch[i] * (1 - ease(k / 0.7f)) + max(0f, (if (i < 2) 62f else 42f) * high / 3.9f - fromPitch[i] * 0.3f) * bent + pose[Pose.foot(i, 3)] * ease((k - 0.3f) / 0.7f)
                 if (k >= 1f) { swing[i] = -1f; feet[i] = V3(feet[i].x, feet[i].y, at.z); fyaw[i] = hd }
             } else {
                 // the heel comes up as the body leaves the foot behind
                 val hm = home(i, 0f); val hd = heading(i); val back = cos(hd) * (hm.x - feet[i].x) + sin(hd) * (hm.y - feet[i].y)
-                val p = pose[Pose.foot(i, 3)] + max(0f, back - 2f) * (if (i < 2) 4.6f else 3.6f) * min(1f, speed / 14f)
+                val p = if (i > 1) 0f else pose[Pose.foot(i, 3)] + max(0f, back - 2f) * 4.6f * min(1f, speed / 14f)
                 fpitch[i] += (min(p, 85f) - fpitch[i]) * min(1f, dt * 14f)
                 feet[i] = V3(feet[i].x, feet[i].y, at.z)
             }
@@ -980,7 +988,7 @@ class CatBrain(seed: Int = 1) {
             val f = at + q.turn(V3(fa.x, fa.y, p[Pose.foot(i, 2)]))
             val k = if (air) min(1f, dt * (12f + freeFor * 160f)) else min(1f, dt * 8f * ease(freeFor / 0.7f))
             feet[i] = V3(feet[i].x + (f.x - feet[i].x) * k, feet[i].y + (f.y - feet[i].y) * k, (feet[i].z + (f.z - feet[i].z) * k).let { if (air) it else max(at.z, it) })
-            fyaw[i] += (heading(i) - fyaw[i]) * k; fpitch[i] += (p[Pose.foot(i, 3)] - fpitch[i]) * min(1f, dt * 10f * (if (air) 1f else ease(freeFor / 0.5f))); swing[i] = -1f
+            fyaw[i] += (heading(i) - fyaw[i]) * k; fpitch[i] += ((if (i > 1) 0f else p[Pose.foot(i, 3)]) - fpitch[i]) * min(1f, dt * 10f * (if (air) 1f else ease(freeFor / 0.5f))); swing[i] = -1f
         }
         for (i in 0..3) { tmpFeet[i] = feet[i]; tmpPitch[i] = fpitch[i] }
         if (paw < 0 && pawK.goal > 0f) pawK.go(0f, 0.35f)         // whatever interrupted it, the paw goes back down

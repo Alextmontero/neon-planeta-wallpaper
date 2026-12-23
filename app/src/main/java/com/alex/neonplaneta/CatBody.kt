@@ -115,6 +115,8 @@ class CatBody {
         /** Where each foot touches the ground when standing. */
         val HOME = arrayOf(v(10.4f, 3.8f, 0f), v(10.4f, -3.8f, 0f), v(-16f, 3.8f, 0f), v(-16f, -3.8f, 0f))
         private val LAT = v(0f, 1f, 0f)
+        // of the hind leg: shin; foot from the toes to the hock; and thigh and foot together
+        private const val SHIN = 8.53f; private const val FOOT = 6.04f; private const val THIGH_FOOT = 7.73f + FOOT
         private fun perp(d: V3, n: V3) = (n - d * d.dot(n)).unit()
     }
 
@@ -168,6 +170,8 @@ class CatBody {
         }
         tail(p, yaw, dt, t, sway, floorZ)
         for (i in 0..1) leg(16 + i * 4, 3, feet[i], fyaw[i], fpitch[i], true)
+        // asleep on one hip the legs are just folded away
+        curled = ((abs(p[Pose.PR]) - 12f) / 20f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }; folded = p[Pose.foot(2, 3)]
         for (i in 2..3) leg(24 + (i - 2) * 4, 0, feet[i], fyaw[i], fpitch[i], false)
         headPos = on(6, V3(20f, 0f, 29f)); headRot = want
         chestPos = on(3, V3(6f, 0f, 19f)); hipPos = on(0, V3(-13f, 0f, 19f))
@@ -201,12 +205,16 @@ class CatBody {
 
     private fun leg(b: Int, parent: Int, foot: V3, yaw: Float, pitch: Float, fore: Boolean) {
         val s = if (J[b].y > 0) 1f else -1f
-        val rf = Quat.yaw(yaw) * Quat.pitch(-pitch * D)
-        // wrist or hock, above the ball of the foot; heel up turns it forward over the toes
-        val ball = HOME[(if (fore) 0 else 2) + (if (s > 0) 0 else 1)]
-        val ankle = foot + rf.turn(J[b + 2] - ball)
         // the shoulder blades slide over the ribs with each step
         var top = on(parent, J[b]) + (if (fore) Quat.yaw(yaw0).turn(blade[if (s > 0) 0 else 1]) else V3(0f, 0f, 0f))
+        // a hind foot is no part of its own: its slant follows from where the hip is, and [pitch] only adds to it
+        val under = Quat.yaw(yaw).turn(J[b + 3] - HOME[(if (fore) 0 else 2) + (if (s > 0) 0 else 1)])
+        val tilt = if (fore) pitch else heel(top - foot - under, yaw, foot.z + under.z, pitch).let { it + (folded - it) * curled }
+        val rf = Quat.yaw(yaw) * Quat.pitch(-tilt * D)
+        // wrist or hock, above the ball of the foot; heel up turns it forward over the toes
+        val ball = HOME[(if (fore) 0 else 2) + (if (s > 0) 0 else 1)]
+        // (the hind one turns on the joint of the toes, which stay flat)
+        val ankle = if (fore) foot + rf.turn(J[b + 2] - ball) else foot + under + rf.turn(J[b + 2] - J[b + 3])
         val l1 = (J[b + 1] - J[b]).len(); val l2 = (J[b + 2] - J[b + 1]).len()
         var d = ankle - top
         var L = d.len()
@@ -241,7 +249,7 @@ class CatBody {
             val o = u.cross(n).let { if (it.dot(side) * s < 0) it * -1f else it }
             val m0 = top + u * (l1 * c)
             fun at(f: Float) = m0 + n * (bend * cos(f)) + o * (bend * sin(f))
-            var lo = 0f; var hi = 1.15f
+            var lo = 0f; var hi = if (curled < 0.5f && m0.z + n.z * bend < groundZ + 1.9f) 2.2f else 1.15f
             if (inside(at(0f), s) > 0f) { for (q in 0 until 7) { val f = (lo + hi) / 2; if (inside(at(f), s) > 0f) lo = f else hi = f } } else hi = 0f
             val i = k - 2; open[i] += (hi - open[i]) * min(1f, hNow * (if (hi > open[i]) 30f else 9f))
             n = n * cos(open[i]) + o * sin(open[i])
@@ -252,14 +260,32 @@ class CatBody {
         bone(b + 1, mid, end, J[b + 1], J[b + 2], n, u, fore)
         set(b + 2, rf, end)
         // toes stay flat on the ground while the heel lifts
-        val flat = Quat.yaw(yaw) * Quat.pitch(-min(pitch, 0f) * D * 0.25f)
-        val air = max(0f, 1 - max(0f, foot.z - groundZ) * 0.8f)
+        val flat = Quat.yaw(yaw) * Quat.pitch(-(if (fore) min(pitch, 0f) * 0.25f else 0f) * D)
+        // (and in the air they do not stick up when the foot reaches out)
+        val air = max(max(0f, 1 - max(0f, foot.z - groundZ) * 0.8f), if (fore) 0f else (-tilt / 25f).coerceIn(0f, 0.65f))
         val rel = rf.inv() * flat
         set(b + 3, rf * rel.part(air), on(b + 2, J[b + 3]))
     }
+    /**
+     * How far the heel is up (degrees, from standing) in a hind leg that reaches from the foot to the hip by [d].
+     * Thigh, shin and foot make a Z whose first and last strokes stay parallel, so that knee and hock always open and
+     * close together, as they do in the animal; what is left is a triangle, and the leg's length decides its angles.
+     */
+    private fun heel(d: V3, yaw: Float, z: Float, more: Float): Float {
+        val f = d.x * cos(yaw) + d.y * sin(yaw); val l = d.len().coerceIn(THIGH_FOOT - SHIN + 0.4f, THIGH_FOOT + SHIN - 0.3f)
+        val beta = acos(((THIGH_FOOT * THIGH_FOOT + l * l - SHIN * SHIN) / (2 * THIGH_FOOT * l)).coerceIn(-1f, 1f))
+        val slant = (atan2(f, max(d.z, 0.5f)) - beta) / D + 5.9f + more
+        // no lower than flat on the ground, sitting on it
+        val low = ((1.5f - (z - groundZ)) / FOOT).coerceIn(-0.6f, 0.98f)
+        // and as the rump comes down the heel goes down with it
+        val high = max(low, 0.42f * d.z / FOOT)
+        val top = if (high < 1f) -(90f - kotlin.math.asin(high) / D) else 85f
+        return slant.coerceIn(-(90f - kotlin.math.asin(low) / D), max(top, if (high < 1f) -90f else 85f)) .let { if (high in 1f..1.25f) min(it, 85f * (high - 1f) / 0.25f) else it } + 12.4f
+    }
+
     /** How far a knee on side [s] still is from being clear of the trunk, or below zero when it is. */
     private fun inside(p: V3, s: Float): Float {
-        var most = -9f
+        var most = if (curled < 0.5f) groundZ + 1.9f - p.z else -9f
         for (b in 0..1) {
             val q = R[b].inv().turn(p - T[b]) + J[b]
             // behind the loins the hips carry the thigh; ahead of them, the flank does
@@ -270,6 +296,7 @@ class CatBody {
         return most
     }
     private val open = FloatArray(2)
+    private var curled = 0f; private var folded = 0f
     var groundZ = 0f
     private val knee = arrayOfNulls<V3>(4); private var hNow = 0.016f
     /** How far the shoulders are turned from the hips (radians, positive to the left). */
