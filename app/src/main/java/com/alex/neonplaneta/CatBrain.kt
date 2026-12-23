@@ -65,6 +65,8 @@ class CatBrain(seed: Int = 1) {
     /** On its way out, in front of the rug. */
     val ahead get() = at.y < 4.8f * U
     private var done = false
+    /** Whether the picture can show it under the rug. */
+    var crawls = true
     val weaving get() = max(yarn.weave, crawl)
     /** What decides which rows are done: the thread's way or the cat's, and how much later the sides follow. */
     val weavePath get() = if (crawl >= 0f) crossed else yarn.path
@@ -330,7 +332,7 @@ class CatBrain(seed: Int = 1) {
         if (!awake) rest(0.18f)
         reach(Place.FLOOR)
         // nearly always the ball; now and then, when nobody expects it, something else
-        if (turns++ >= treat) { treat = turns + 3 + rnd.nextInt(4); crawlUnder() } else batYarn()
+        if (turns++ >= treat && crawls) { treat = turns + 3 + rnd.nextInt(4); crawlUnder() } else batYarn()
         while (again) { again = false; hurry = true; batYarn() }
         idle()
     }

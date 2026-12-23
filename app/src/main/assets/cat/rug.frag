@@ -1,12 +1,11 @@
-in vec2 vT; in vec3 vN; in vec3 vW; in float vLate; in float vShade; out vec4 o;
+in vec2 vT; in vec3 vN; in vec3 vW; in float vCross; in float vShade; out vec4 o;
 uniform sampler2D uCur, uNext, uLampOn, uSunOn; uniform sampler3D uLut;
 uniform vec4 uLight; uniform vec3 uKeyDir;
-uniform float uWeave, uLag, uYarn, uCurtain; uniform float uPath[33];
-float across(float v){ float k = clamp(v, 0.0, 1.0)*32.0; int i = min(int(k), 31); return mix(uPath[i], uPath[i + 1], k - float(i)); }
+uniform float uWeave, uLag, uYarn;
 const vec2 KNOTS = vec2(190.0, 300.0);
 void main(){
   vec2 t = vT; float alpha = 1.0;
-  if (uCurtain > 0.5) { if (vW.z > vShade - 1e-5 && vShade < 0.004) discard; o = vec4(vec3(0.012, 0.009, 0.010) + 0.03*ss(0.25, 1.0, t.y), 1.0); return; }
+  if (vCross < -0.5) { if (vShade < 0.004) discard; o = vec4(vec3(0.012, 0.009, 0.010) + 0.03*ss(0.25, 1.0, t.y), 1.0); return; }
   float fr = max(-t.y, t.y - 1.0);       // fringe
   vec2 k = t*KNOTS, f = fract(k), id = floor(k);
   vec2 wob = (vec2(hash(id.yy), hash(id.xx + 3.1)) - 0.5)/KNOTS*0.9;
@@ -15,7 +14,7 @@ void main(){
   float yy = mix(5.60, 4.02, u.y); u.y = mix(u.y, (1.0/yy - 1.0/5.60)/(1.0/4.02 - 1.0/5.60), 0.6);
   // how long ago the new one reached this knot: each thread runs out to both sides from where the ball crossed its row
   float age = -1.0;
-  if (uWeave >= 0.0) { float row = floor(k.y/3.0); age = uWeave - clamp(t.y, 0.0, 1.0) - uLag*abs(t.x - across(t.y))*(uYarn > 0.5 ? 0.75 + 0.5*hash(vec2(row, 5.0)) : 1.0) - (uYarn > 0.5 ? 0.020*hash(vec2(row, 9.0)) : 0.030*(vnoise(t*vec2(14.0, 9.0)) - 0.5)); }
+  if (uWeave >= 0.0) { float row = floor(k.y/3.0); age = uWeave - clamp(t.y, 0.0, 1.0) - uLag*abs(t.x - vCross)*(uYarn > 0.5 ? 0.75 + 0.5*hash(vec2(row, 5.0)) : 1.0) - (uYarn > 0.5 ? 0.020*hash(vec2(row, 9.0)) : 0.030*(vnoise(t*vec2(14.0, 9.0)) - 0.5)); }
   vec3 c = srgb2lin(texture(uCur, u).rgb);
   if (age > 0.0) {
     c = srgb2lin(texture(uNext, u).rgb);

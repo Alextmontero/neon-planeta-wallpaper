@@ -90,6 +90,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         if (!tryProg("cat", "cat.vert", "cat.frag")) tryProg("cat", "cat.vert", "cat_plain.frag")
         tryProg("eye", "eye.vert", "eye.frag")
         tryProg("hair", "hair.vert", "hair.frag")
+        brain.crawls = tryProg("over", "rug_over.vert", "rug.frag")
         tryProg("yarn", "yarn.vert", "yarn.frag")
         tryProg("thread", "thread.vert", "thread.frag")
         tryProg("air", "quad.vert", "air.frag")
@@ -342,17 +343,24 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
 
     /** [part] 0: the rug; 1: the dark below its near edge when something lifts it. */
     private fun rugDraw(l: Light, lamp: Float, part: Int) {
-        val p = use("rug")
+        val over = brain.under && has("over"); if (part > 0 && !over) return
+        val p = use(if (over) "over" else "rug")
         lit(p, l, lamp)
         bind(p, "uCur", 0, curTex); bind(p, "uNext", 1, nextTex)
         G.glUniform1f(p["uWeave"], if (switching) brain.weaving else -1f)
         G.glUniform1f(p["uLag"], brain.weaveLag); G.glUniform1f(p["uYarn"], if (brain.byThread) 1f else 0f)
         G.glUniform1fv(p["uPath[0]"], Yarn.ROWS, brain.weavePath, 0)
-        G.glUniform1f(p["uUnder"], if (brain.under) 1f else 0f); G.glUniform4fv(p["uBall[0]"], 16, brain.body.balls, 0)
-        G.glUniform1f(p["uCurtain"], part.toFloat())
+        if (over) {
+            // paws and the tip of the tail do not lift it
+            var k = 0; val q = brain.body.balls
+            for (i in 0 until 15) if (i !in 6..9) { val o = i * 4; val top = q[o + 2] + q[o + 3] * 0.70f; lumps[k++] = q[o]; lumps[k++] = q[o + 1]; lumps[k++] = top; lumps[k++] = q[o + 3] * 0.9f + top * 0.80f }
+            G.glUniform4fv(p["uLump[0]"], 11, lumps, 0); G.glUniform1f(p["uCurtain"], part.toFloat())
+        }
         G.glBindVertexArray(rugVao)
         G.glDrawElements(G.GL_TRIANGLES, rugCount, G.GL_UNSIGNED_SHORT, 0)
     }
+
+    private val lumps = FloatArray(44)
 
     private fun threadDraw(l: Light, lamp: Float) {
         lit(use("thread"), l, lamp)
