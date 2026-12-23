@@ -37,7 +37,7 @@ class CatSettingsActivity : SceneSettingsActivity() {
     override val title = "El gato"
     override val thumb get() = R.drawable.cat_thumb
     override val service = CatWallpaperService::class.java
-    override val how = "Toca al gato: baja, le da la vuelta a la alfombra y aparece otro widget. Toca la habitación y mirará hacia allí."
+    override val how = "Toca al gato o su ovillo: le da un zarpazo y la lana teje otro widget en la alfombra. De vez en cuando te dará una sorpresa. Toca la habitación y mirará hacia allí."
     override val icons = "Los iconos son los de tu móvil: colócalos arriba, sobre las baldas."
     override val listTitle = "Alfombras"
     override val listNote = "Marca las que quieres ver y ordénalas con las flechas."

@@ -31,5 +31,5 @@ void main(){
   vR = aPos; vN = n; vT = normalize(t*(0.5 + h) + n*(1.0 - 0.6*h)); vW = w; vF = aFur; vH = h; vC = aComb.xyz;
   if (uDepthOnly == 1) { gl_Position = uSun*vec4(w + n*L*s*0.35, 1.0); return; }
   vec2 q = vec2(720.0 + FOC*w.x/w.y, HOR + FOC*(EYE - w.z)/w.y)*uView.xy + uView.zw;
-  gl_Position = vec4(q, clamp((w.y - 4.4)/1.8*2.0 - 1.0, -1.0, 1.0), 1.0);
+  gl_Position = vec4(q, clamp((w.y - 3.1)/3.1*2.0 - 1.0, -1.0, 1.0), 1.0);
 }

@@ -1,17 +1,26 @@
-in vec2 vT; in vec3 vN; in vec3 vW; in float vCrest; out vec4 o;
+in vec2 vT; in vec3 vN; in vec3 vW; in float vCross; in float vShade; out vec4 o;
 uniform sampler2D uCur, uNext, uLampOn, uSunOn; uniform sampler3D uLut;
-uniform float uWave; uniform vec4 uLight; uniform vec3 uKeyDir; uniform float uFade;
+uniform vec4 uLight; uniform vec3 uKeyDir;
+uniform float uWeave, uLag, uYarn;
 const vec2 KNOTS = vec2(190.0, 300.0);
 void main(){
   vec2 t = vT; float alpha = 1.0;
+  if (vCross < -0.5) { if (vShade < 0.004) discard; o = vec4(vec3(0.012, 0.009, 0.010) + 0.03*ss(0.25, 1.0, t.y), 1.0); return; }
   float fr = max(-t.y, t.y - 1.0);       // fringe
   vec2 k = t*KNOTS, f = fract(k), id = floor(k);
   vec2 wob = (vec2(hash(id.yy), hash(id.xx + 3.1)) - 0.5)/KNOTS*0.9;
   vec2 u = clamp(t + wob*vec2(0.55, 0.35), 0.0, 1.0); 
   // drawn half way between a real rug, squat in the distance, and a page: that is what reads best from here
   float yy = mix(5.60, 4.02, u.y); u.y = mix(u.y, (1.0/yy - 1.0/5.60)/(1.0/4.02 - 1.0/5.60), 0.6);
-  bool nw = uWave >= 0.0 && t.y < vCrest;
-  vec3 c = srgb2lin(nw ? texture(uNext, u).rgb : texture(uCur, u).rgb);
+  // how long ago the new one reached this knot: each thread runs out to both sides from where the ball crossed its row
+  float age = -1.0;
+  if (uWeave >= 0.0) { float row = floor(k.y/3.0); age = uWeave - clamp(t.y, 0.0, 1.0) - uLag*abs(t.x - vCross)*(uYarn > 0.5 ? 0.75 + 0.5*hash(vec2(row, 5.0)) : 1.0) - (uYarn > 0.5 ? 0.020*hash(vec2(row, 9.0)) : 0.030*(vnoise(t*vec2(14.0, 9.0)) - 0.5)); }
+  vec3 c = srgb2lin(texture(uCur, u).rgb);
+  if (age > 0.0) {
+    c = srgb2lin(texture(uNext, u).rgb);
+    // fresh from the ball it is still all red
+    if (uYarn > 0.5) c = mix(vec3(0.74, 0.115, 0.080)*(0.75 + 0.5*hash(id)), c, ss(0.004, 0.050, age));
+  }
   float px = max(fwidth(k.x), fwidth(k.y)), det = clamp(1.35 - px*0.75, 0.0, 1.0);
   // every knot is a small slanted stitch
   float st = abs(f.x - 0.5)*0.9 + f.y; float knot = 0.5 + 0.5*cos((f.y + abs(f.x - 0.5)*0.9)*6.2832);
@@ -30,8 +39,7 @@ void main(){
   vec2 li = vec2(0.03 + 0.94*clamp(t.x, 0.0, 1.0), 0.03 + 0.94*clamp(t.y, 0.0, 1.0));
   vec3 L = unlog(texture(uLampOn, li).rgb)*uLight.x + unlog(texture(uSunOn, li).rgb)*uLight.y;
   float nl = max(dot(normalize(vN), uKeyDir), 0.0)/uKeyDir.z; L *= mix(1.0, nl, 0.75);
-  // the crest hides the light from what is just behind it
-  float behind = (t.y - vCrest - 0.085)/0.05;
-  if (uWave >= 0.0) L *= 1.0 - 0.45*exp(-behind*behind)*ss(0.02, 0.1, uWave)*ss(1.0, 0.85, uWave);
+  L *= vShade;
+  if (uWeave >= 0.0) L *= 1.0 + mix(0.10, 0.30, uYarn)*exp(-age*age*2500.0) - 0.22*ss(-0.035, -0.004, age)*step(age, 0.0);
   o = vec4(look(uLut, c*L)*alpha, alpha);
 }

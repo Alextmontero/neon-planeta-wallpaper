@@ -3,7 +3,7 @@
 in vec3 vR; in vec3 vN; in vec3 vT; in vec3 vW; in vec4 vF; in float vH; in vec3 vC; out vec4 o;
 uniform sampler3D uLut; uniform sampler2DShadow uShade;
 uniform float uShells; uniform float uShut; uniform mat4 uSun; uniform int uDepthOnly;
-uniform vec3 uKeyDir, uKey, uSky, uGround, uRim, uRimDir;
+uniform vec2 uCut; uniform vec3 uKeyDir, uKey, uSky, uGround, uRim, uRimDir;
 //COAT
 float lit(vec3 w, vec3 n){
   vec4 s = uSun*vec4(w + n*0.006, 1.0); vec3 p = s.xyz*0.5 + 0.5; float a = 0.0;
@@ -21,6 +21,7 @@ vec3 dabs(vec3 p, vec3 c, float f, float along, float sharp){
 }
 void main(){
   if (uDepthOnly == 1) { o = vec4(1.0); return; }
+  if (vW.y < uCut.x && vW.y > uCut.y) discard;      // that part is under the rug
   vec3 N = normalize(vN), V = normalize(vec3(0.0, 0.0, 2.45) - vW), c = normalize(vC + 1e-4);
   float a = 1.0, len = vF.x, face = ss(17.5, 20.0, vR.x)*ss(24.0, 26.0, vR.z), fres = 1.0 - abs(dot(N, V));
   if (uShells > 0.5) {
