@@ -216,10 +216,13 @@ abstract class SceneSettingsActivity : Activity() {
         top.addView(text(label, 16f, theme.ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)); top.addView(name)
         box.addView(top)
         val all = if (own) list + Choice(CatColours.OWN, "A tu gusto", intArrayOf(theme.paper), CatColours.Dab.PLUS) else list
-        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val views = ArrayList<CatColours.Dab>()
         fun show() { val now = prefs.getInt(prefix + key, 0); for ((i, v) in views.withIndex()) v.on = all[i].id == now; name.text = all.firstOrNull { it.id == now }?.name ?: "" }
-        for (c in all) {
+        var line = LinearLayout(this)
+        for ((n, c) in all.withIndex()) {
+            // six to a row, so that all of them are in sight
+            if (n % 6 == 0) { line = LinearLayout(this); grid.addView(line) }
             val v = CatColours.Dab(this, c.colours, c.kind, theme.accent, theme.track)
             v.contentDescription = "$label: ${c.name}"; v.isClickable = true
             v.setOnClickListener {
@@ -229,9 +232,7 @@ abstract class SceneSettingsActivity : Activity() {
             views.add(v); line.addView(v, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
         show()
-        box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(line) })
-        // whatever is chosen should be in sight
-        box.post { val i = views.indexOfFirst { it.on }; if (i > 4) (line.parent as View).scrollTo(views[i].left - dp(120), 0) }
+        box.addView(grid)
         return box
     }
 
@@ -240,7 +241,7 @@ abstract class SceneSettingsActivity : Activity() {
         val before = prefs.getInt(key, 0); val beforeOwn = prefs.getInt(key + "_own", 0); val hadOwn = prefs.contains(key + "_own")
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(if (hadOwn) beforeOwn else list.firstOrNull { it.id == before }?.colours?.get(0) ?: list[0].colours[0], hsv)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(18), dp(22), dp(6)); setBackgroundColor(theme.paper) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(18), dp(22), dp(6)); }
         col.addView(TextView(this).apply { text = "$label a tu gusto"; textSize = 22f; typeface = face; setTextColor(theme.accent) })
         val patch = View(this)
         val plate = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
@@ -255,7 +256,9 @@ abstract class SceneSettingsActivity : Activity() {
         val d = android.app.AlertDialog.Builder(this).setView(col).setPositiveButton("Guardar") { _, _ -> kept = true }.setNegativeButton("Cancelar", null).create()
         d.setOnDismissListener { if (!kept) { val e = prefs.edit().putInt(key, before); if (hadOwn) e.putInt(key + "_own", beforeOwn) else e.remove(key + "_own"); e.apply(); then() } }
         d.window?.setDimAmount(0.25f); d.window?.setGravity(Gravity.BOTTOM)
+        d.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(theme.paper) }, dp(12)))
         d.show()
+        for (w in listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE)) d.getButton(w)?.setTextColor(theme.accent)
     }
 
     private fun text(s: String, sp: Float, color: Int) = TextView(this).apply { text = s; textSize = sp; setTextColor(color); setPadding(0, dp(2), 0, dp(2)) }
