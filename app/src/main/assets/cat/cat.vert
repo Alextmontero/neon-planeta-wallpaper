@@ -18,7 +18,7 @@ void main(){
   vec4 r1 = uBone[b.x+1]*aWgt.x + uBone[b.y+1]*aWgt.y + uBone[b.z+1]*aWgt.z + uBone[b.w+1]*aWgt.w;
   vec4 r2 = uBone[b.x+2]*aWgt.x + uBone[b.y+2]*aWgt.y + uBone[b.z+2]*aWgt.z + uBone[b.w+2]*aWgt.w;
   float h = uShells > 0.5 ? (float(gl_InstanceID) + 1.0)/uShells : 0.0;
-  float L = aFur.x*1.8*uLen;
+  float L = min(aFur.x*1.8, 1.1)*0.62*uLen;
   vec4 p = vec4(aPos, 1.0);
   vec3 w = vec3(dot(r0, p), dot(r1, p), dot(r2, p));
   vec3 n = normalize(vec3(dot(r0.xyz, aNor.xyz), dot(r1.xyz, aNor.xyz), dot(r2.xyz, aNor.xyz)));
