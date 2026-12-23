@@ -172,6 +172,7 @@ class CatBody {
         for (i in 0..1) leg(16 + i * 4, 3, feet[i], fyaw[i], fpitch[i], true)
         // asleep on one hip the legs are just folded away
         curled = ((abs(p[Pose.PR]) - 12f) / 20f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }; folded = p[Pose.foot(2, 3)]
+        spread = ((10f - p[Pose.PZ]) / 3.5f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) } * ((30f - p[Pose.PP]) / 12f).coerceIn(0f, 1f) * (1f - curled)
         for (i in 2..3) leg(24 + (i - 2) * 4, 0, feet[i], fyaw[i], fpitch[i], false)
         headPos = on(6, V3(20f, 0f, 29f)); headRot = want
         chestPos = on(3, V3(6f, 0f, 19f)); hipPos = on(0, V3(-13f, 0f, 19f))
@@ -180,8 +181,10 @@ class CatBody {
             val q = R[b]; val j = J[b]; val o = b * 12
             // breathing swells the ribs a little
             val k = SCALE * if (b == 2 || b == 3) 1f + breath * 0.012f else 1f
+            // lying down, all that is soft spreads over the ground
+            val wide = 1f + spread * (if (b == 1 || b == 2) 0.16f else if (b == 3 || b == 0) 0.07f else 0f)
             val ax = q.turn(V3(1f, 0f, 0f)); val ay = q.turn(V3(0f, 1f, 0f)); val az = q.turn(V3(0f, 0f, 1f)); val tr = T[b]
-            row(o, ax.x, ay.x, az.x, tr.x, j, k); row(o + 4, ax.y, ay.y, az.y, tr.y, j, k); row(o + 8, ax.z, ay.z, az.z, tr.z, j, k)
+            row(o, ax.x, ay.x * wide, az.x * wide, tr.x, j, k); row(o + 4, ax.y, ay.y * wide, az.y * wide, tr.y, j, k); row(o + 8, ax.z, ay.z * wide, az.z * wide, tr.z, j, k)
         }
     }
 
@@ -296,7 +299,7 @@ class CatBody {
         return most
     }
     private val open = FloatArray(2)
-    private var curled = 0f; private var folded = 0f
+    private var spread = 0f; private var curled = 0f; private var folded = 0f
     var groundZ = 0f
     private val knee = arrayOfNulls<V3>(4); private var hNow = 0.016f
     /** How far the shoulders are turned from the hips (radians, positive to the left). */
