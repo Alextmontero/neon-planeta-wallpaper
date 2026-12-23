@@ -33,21 +33,21 @@ object Postures {
 
     val WALK = STAND.with(PZ to 19.8f, B1 to 3f, B3 to -4f, NK to -10f, HP to -3f, TP to -18f, TC to 10f, TW_ to 0.7f,
         // almost on a line, as they do
-        Pose.foot(0, 1) to 1.5f, Pose.foot(1, 1) to -1.5f, Pose.foot(2, 1) to 1.4f, Pose.foot(3, 1) to -1.4f)
+        Pose.foot(0, 1) to 1.5f, Pose.foot(1, 1) to -1.5f, Pose.foot(2, 1) to 1.4f, Pose.foot(3, 1) to -1.4f, Pose.foot(2, 0) to -14.4f, Pose.foot(3, 0) to -14.4f)
     /** Brisk, tail up. */
     val TROT = STAND.with(PZ to 20.0f, B1 to 2f, B3 to -4f, NK to -12f, HP to -2f, TP to 48f, TC to -7f, TW_ to 0.6f,
-        Pose.foot(0, 1) to 1.7f, Pose.foot(1, 1) to -1.7f, Pose.foot(2, 1) to 1.6f, Pose.foot(3, 1) to -1.6f)
+        Pose.foot(0, 1) to 1.7f, Pose.foot(1, 1) to -1.7f, Pose.foot(2, 1) to 1.6f, Pose.foot(3, 1) to -1.6f, Pose.foot(2, 0) to -14.4f, Pose.foot(3, 0) to -14.4f)
 
     val SIT = Pose(PX to -9.4f, PZ to 8.6f, PP to 47f, B1 to -9f, B2 to -10f, B3 to -10f, HP to -4f, HOLD to 1f, TP to -10f, TC to 1f, TS to 27f, TW_ to 0.45f,
-        *feet(10.6f, 2.6f, 0f, 0f, 10.6f, -2.6f, 0f, 0f, 0.4f, 5.4f, 0f, 72f, 0.4f, -5.4f, 0f, 72f))
+        *feet(10.6f, 2.6f, 0f, 0f, 10.6f, -2.6f, 0f, 0f, 1.8f, 5.4f, 0f, 0f, 1.8f, -5.4f, 0f, 0f))
 
     /** Lying like a sphinx, paws in front. */
     val LIE = Pose(PX to -11.5f, PZ to 5.9f, PP to 1f, B1 to 0f, B2 to 2f, B3 to 2f, HP to -2f, HOLD to 1f, TP to -12f, TC to 1f, TS to 24f, TW_ to 0.35f,
-        *feet(17f, 3.0f, 0f, -64f, 16.2f, -3.2f, 0f, -64f, -4.4f, 5.4f, 0f, 74f, -4.4f, -5.4f, 0f, 74f))
+        *feet(17f, 3.0f, 0f, -64f, 16.2f, -3.2f, 0f, -64f, -2.6f, 5.4f, 0f, 0f, -2.6f, -5.4f, 0f, 0f))
 
     /** The loaf: everything tucked in, eyes half shut. */
     val LOAF = LIE.with(PZ to 6.2f, B1 to -4f, B2 to -2f, B3 to 5f, NK to 14f, HP to -6f, LID to 0.62f, EAR to 3f, TS to 27f, TW_ to 0.12f,
-        *feet(9.4f, 2.4f, 0.6f, -70f, 9.0f, -2.6f, 0.6f, -70f, -4.6f, 5.0f, 0f, 74f, -4.6f, -5.0f, 0f, 74f))
+        *feet(9.4f, 2.4f, 0.6f, -70f, 9.0f, -2.6f, 0.6f, -70f, -2.8f, 5.0f, 0f, 0f, -2.8f, -5.0f, 0f, 0f))
 
     /** Asleep, wound up like a snail. */
     val CURL = Pose(PX to -4.6f, PY to -7f, PZ to 4.6f, PP to 0f, PR to 39.7f, B1 to -13.7f, B2 to -39.4f, B3 to -45f, S1 to 33.5f, S2 to 38.9f, S3 to 39.7f, TW to 20.8f,
