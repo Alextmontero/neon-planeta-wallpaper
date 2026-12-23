@@ -63,7 +63,7 @@ object CatColours {
         if (i != OWN) return list[i.coerceIn(0, list.size - 1)].c
         val own = p.getInt(key + "_own", shown(list[0].c))
         // no paint is quite black, nor quite white
-        return floatArrayOf(Color.red(own), Color.green(own), Color.blue(own)).map { (lin(it.toInt()) / 1.2f).coerceIn(0.02f, 0.72f) }.toFloatArray()
+        return intArrayOf(Color.red(own), Color.green(own), Color.blue(own)).map { (lin(it) / 1.2f).coerceIn(0.02f, 0.72f) }.toFloatArray()
     }
     private fun over(c: FloatArray, base: FloatArray) = FloatArray(3) { c[it] / base[it] }
     /** By how much to multiply what is in the picture. */
