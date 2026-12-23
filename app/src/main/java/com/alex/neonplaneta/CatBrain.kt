@@ -140,7 +140,7 @@ class CatBrain(seed: Int = 1) {
     private var sigh = 0f
     private val nod = Loose(2.3f, 0.32f); private val sag = Loose(2.8f, 0.36f)
 
-    private var life: Iterator<Unit> = iterator { wake() }
+    private var life: Iterator<Unit> = iterator { at = V3(0.1f * U, Room.SHELF_Y * U, Room.SHELF1 * U); place = Place.HIGH; yaw = 2.9f; wantYaw = yaw; plant(); rest(0.6f); loafHere(14f); getUp(); reach(Place.LOW); rest(0.5f); loafHere(40f); while (true) yield(Unit) }
 
     init { plant() }
 
