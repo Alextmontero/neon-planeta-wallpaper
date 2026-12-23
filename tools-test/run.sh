@@ -31,7 +31,7 @@ PX=tv_ seed weather
 adb shell stop; sleep 2; adb shell start; sleep 45; adb wait-for-device
 adb shell wm size 1080x2316; adb shell input keyevent 82; adb shell wm dismiss-keyguard
 adb logcat -c
-shot(){ adb exec-out screencap -p > shots/$1.png; }
+shot(){ date +%T; timeout 60 adb exec-out screencap -p > shots/$1.png; }
 adb shell appops set $P android:get_usage_stats allow; adb shell appops get $P | head -20
 adb shell am start -a android.settings.SETTINGS; sleep 25; adb shell input keyevent HOME; sleep 3
 adb shell wm size 1440x3088; adb shell wm density 560; sleep 6
