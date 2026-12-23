@@ -6,7 +6,7 @@ uniform sampler2DShadow uShade; uniform mat4 uSun; uniform vec3 uKeyDir;
 uniform vec4 uBall[16];
 uniform float uDark, uPen;            // depth of the shadow, size of the lamp
 uniform sampler2D uMask;              // what of the picture is wall, floor, shelf
-uniform vec3 uShelf[2];               // height, left and right end of each
+uniform vec4 uShelf[2];               // height, left and right end of each, and how far out it stops the light
 void main(){
   vec3 d = vec3((vP.x - 720.0)/FOC, 1.0, -(vP.y - HOR)/FOC), e = vec3(0.0, 0.0, EYE);
   float t = (uPlane.w - dot(uPlane.xyz, e))/dot(uPlane.xyz, d); vec3 w = e + d*t;
@@ -16,7 +16,7 @@ void main(){
     // things in front of the wall do not take its shadow, and no light gets to the wall through a shelf
     there = texture(uMask, vP/vec2(1440.0, 3088.0)).r;
     for (int i = 0; i < 2; i++) { float h = (uShelf[i].x - w.z)/uKeyDir.z, x = w.x + uKeyDir.x*h, y = WALL - w.y - uKeyDir.y*h, b = 0.004 + 0.035*max(h, 0.0);
-      there *= 1.0 - ss(-0.012, 0.004, h)*ss(0.226 + b, 0.226 - b, y)*ss(uShelf[i].y - b, uShelf[i].y + b, x)*ss(uShelf[i].z + b, uShelf[i].z - b, x); }
+      there *= 1.0 - ss(-0.012, 0.004, h)*ss(uShelf[i].w + b, uShelf[i].w - b, y)*ss(uShelf[i].y - b, uShelf[i].y + b, x)*ss(uShelf[i].z + b, uShelf[i].z - b, x); }
   } else if (uPlane.w > 0.1) there = texture(uMask, vP/vec2(1440.0, 3088.0)).b;
   if (there < 0.004) discard;
   float nl = dot(uPlane.xyz, uKeyDir), s = 0.0;
