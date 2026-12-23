@@ -19,18 +19,18 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     private class Coat(val c: FloatArray, val mark: FloatArray, val iris: FloatArray)
 
     companion object {
-        private const val SHELLS = 26
+        private const val SHELLS = 5
         private const val MAP = 768
         private const val HOR = -792f
         private const val FOC = 5760f
         private val HEAD = floatArrayOf(18.7f, 0f, 29.3f)
-        private const val HS = 1.15f
+        private const val HS = 1.30f
         private val RIM_DIR = V3(-0.7f, 0.5f, 0.6f).unit()
-        private val LAMP = Light(V3(-1.9f, -2.3f, 2.55f).unit(), floatArrayOf(2.4f, 1.55f, 0.82f), floatArrayOf(0.22f, 0.18f, 0.155f), floatArrayOf(0.14f, 0.08f, 0.045f), floatArrayOf(0.75f, 0.48f, 0.26f), 0.78f, 0.10f)
-        private val SUN = Light(V3(-0.80f, -0.45f, 0.75f).unit(), floatArrayOf(2.6f, 2.25f, 1.8f), floatArrayOf(0.46f, 0.51f, 0.60f), floatArrayOf(0.30f, 0.24f, 0.18f), floatArrayOf(0.55f, 0.58f, 0.62f), 0.82f, 0.024f)
+        private val LAMP = Light(V3(-1.9f, -2.3f, 2.55f).unit(), floatArrayOf(2.4f, 1.55f, 0.82f), floatArrayOf(0.22f, 0.18f, 0.155f), floatArrayOf(0.14f, 0.08f, 0.045f), floatArrayOf(0.75f, 0.48f, 0.26f), 0.72f, 0.10f)
+        private val SUN = Light(V3(-0.80f, -0.45f, 0.75f).unit(), floatArrayOf(2.6f, 2.25f, 1.8f), floatArrayOf(0.46f, 0.51f, 0.60f), floatArrayOf(0.30f, 0.24f, 0.18f), floatArrayOf(0.55f, 0.58f, 0.62f), 0.74f, 0.030f)
         private val COATS = arrayOf(
             Coat(floatArrayOf(.52f, .215f, .060f, .255f, .070f, .014f, .80f, .70f, .58f, .42f, .17f, .14f), floatArrayOf(1f, 1f, 0f, 0f), floatArrayOf(.42f, .36f, .05f)),
-            Coat(floatArrayOf(.235f, .20f, .165f, .030f, .024f, .020f, .70f, .66f, .60f, .30f, .15f, .13f), floatArrayOf(1f, 1f, 0f, 0f), floatArrayOf(.30f, .42f, .09f)),
+            Coat(floatArrayOf(.200f, .205f, .215f, .030f, .029f, .031f, .70f, .66f, .60f, .30f, .15f, .13f), floatArrayOf(1f, 1f, 0f, 0f), floatArrayOf(.30f, .42f, .09f)),
             Coat(floatArrayOf(.018f, .016f, .016f, .010f, .009f, .009f, .80f, .76f, .70f, .40f, .18f, .16f), floatArrayOf(0f, 1.2f, 0f, 0f), floatArrayOf(.34f, .46f, .10f)),
             Coat(floatArrayOf(.020f, .016f, .014f, .010f, .008f, .008f, .020f, .016f, .014f, .10f, .05f, .05f), floatArrayOf(0f, 0f, 0f, 0f), floatArrayOf(.60f, .42f, .04f)),
         )
@@ -88,6 +88,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         if (!tryProg("cat", "cat.vert", "cat.frag")) tryProg("cat", "cat.vert", "cat_plain.frag")
         tryProg("eye", "eye.vert", "eye.frag")
         tryProg("hair", "hair.vert", "hair.frag")
+        tryProg("air", "quad.vert", "air.frag")
         tryProg("mote", "mote.vert", "mote.frag")
         for (n in listOf("night", "day", "lamp", "sun")) texs[n] = tex("$n.webp")
         texs["lut"] = lut("lut.png")
@@ -256,7 +257,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glClear(G.GL_DEPTH_BUFFER_BIT)
         G.glDisable(G.GL_DEPTH_TEST)
         G.glDisable(G.GL_BLEND)
-        val lamp = (1f - dayNow).pow(1.3f)
+        val lamp = 1.28f * (1f - dayNow).pow(1.3f)
         var p = use("back")
         bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D)
         G.glUniform1f(p["uT"], time)
@@ -283,6 +284,13 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         if (has("shadow")) shadows(l)
         if (has("cat")) cat(l)
 
+        // the air of the room, with the light standing in it
+        if (has("air")) {
+            G.glDisable(G.GL_DEPTH_TEST)
+            G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_COLOR)
+            p = use("air"); G.glUniform1f(p["uT"], time); G.glUniform4f(p["uLight"], lamp, dayNow, life, 0f)
+            rect(p, 0f, 0f, DW, DH)
+        }
         if (life > 0.01f && has("mote")) {
             G.glDisable(G.GL_DEPTH_TEST)
             G.glBlendFunc(G.GL_ONE, G.GL_ONE)
@@ -352,7 +360,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glUniform1i(p["uDepthOnly"], 0)
         lights(p, l)
         G.glUniform3fv(p["uCoat[0]"], 4, c.c, 0); G.glUniform4fv(p["uMark"], 1, c.mark, 0)
-        G.glUniform3f(p["uGust"], 0f, 0f, 0f)
+        G.glUniform3f(p["uGust"], 0f, 0f, 0f); G.glUniform1f(p["uShut"], brain.lidUp)
         G.glBindVertexArray(catVao)
         G.glDrawElements(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0)
 
@@ -361,7 +369,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDepthMask(false)
         p = use("cat")
         bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
-        G.glUniform1f(p["uShut"], brain.lidUp); G.glUniform1f(p["uShells"], SHELLS.toFloat())
+        G.glUniform1f(p["uShells"], SHELLS.toFloat())
         G.glBindVertexArray(catVao)
         G.glDrawElementsInstanced(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0, SHELLS)
 
@@ -385,12 +393,12 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glUniform4fv(e["uBone[0]"], 96, brain.body.out, 0)
         lights(e, l)
         G.glUniform3fv(e["uIris"], 1, c.iris, 0)
-        val pale = 0.6f * c.mark[0]
+        val pale = 0.10f * c.mark[0]
         G.glUniform3f(e["uLidCol"], c.c[0] + (c.c[6] - c.c[0]) * pale, c.c[1] + (c.c[7] - c.c[1]) * pale, c.c[2] + (c.c[8] - c.c[2]) * pale)
         G.glUniform4f(e["uGaze"], brain.gaze.x, brain.gaze.y, brain.gaze.z, brain.pupil)
         G.glBindVertexArray(ballVao)
         for (s in floatArrayOf(1f, -1f)) {
-            G.glUniform4f(e["uAt"], HEAD[0] + HS * 2.02f, s * HS * 1.57f, HEAD[2] + HS * 0.50f, HS * 0.97f)
+            G.glUniform4f(e["uAt"], HEAD[0] + HS * 1.86f, s * HS * 1.64f, HEAD[2] + HS * 0.42f, HS * 1.11f)
             G.glUniform4f(e["uLid"], brain.lidUp, brain.lidLow, s, 0f)
             G.glDrawElements(G.GL_TRIANGLES, ballCount, G.GL_UNSIGNED_SHORT, 0)
         }
