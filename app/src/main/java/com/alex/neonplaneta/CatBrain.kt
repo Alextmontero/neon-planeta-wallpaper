@@ -321,7 +321,7 @@ class CatBrain(seed: Int = 1) {
 
     // ================================================================= scenes
 
-    private var turns = 0; private var treat = 2 + rnd.nextInt(2)
+    private var turns = 0; private var treat = 1
     private var chase_ = false; private var again = false; private var creep = false
 
     private suspend fun SequenceScope<Unit>.turnRug() {
