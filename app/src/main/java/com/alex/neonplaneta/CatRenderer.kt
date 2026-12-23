@@ -296,7 +296,6 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         } else if (under) {
             rugDraw(l, lamp, 1)
             if (has("cat")) cat(l, Room.RUG_NEAR + 0.22f)
-            G.glClear(G.GL_DEPTH_BUFFER_BIT)
         }
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDisable(G.GL_DEPTH_TEST)
         rugDraw(l, lamp, 0)
@@ -432,7 +431,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
     private fun cat(l: Light, near: Float) {
         fun cut(p: Prog) { if (brain.under) G.glUniform2f(p["uCut"], Room.RUG_FAR, near) else G.glUniform2f(p["uCut"], -1f, 99f) }
         val c = COATS[coat.coerceIn(0, COATS.size - 1)]
-        G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDisable(G.GL_BLEND)
+        G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDepthFunc(G.GL_LEQUAL);     // it may be drawn twice in one picture
+        G.glDisable(G.GL_BLEND)
         var p = use("cat")
         bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
         G.glUniform4fv(p["uView"], 1, view, 0)

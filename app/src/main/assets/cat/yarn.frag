@@ -5,6 +5,7 @@ uniform vec4 uRot;                    // how it has rolled (w x y z)
 uniform float uFloor, uShadow;        // height of what it lies on; 1: only the shadow
 uniform sampler2D uLampOn, uSunOn; uniform sampler3D uLut;
 uniform vec4 uLight; uniform vec3 uKeyDir;
+const vec3 AXIS[6] = vec3[6](vec3(0.36, 0.48, 0.80), vec3(-0.80, 0.60, 0.0), vec3(0.60, -0.64, 0.48), vec3(0.0, 0.28, -0.96), vec3(0.96, 0.20, -0.196), vec3(-0.48, -0.60, 0.64));
 vec3 back(vec3 v){ vec3 u = -uRot.yzw; return v + 2.0*cross(u, cross(u, v) + uRot.x*v); }
 void main(){
   vec3 e = vec3(0.0, 0.0, EYE), d = vec3((vP.x - 720.0)/FOC, 1.0, -(vP.y - HOR)/FOC);
@@ -17,15 +18,14 @@ void main(){
   if (D < 0.0) discard;
   vec3 n = normalize(m + d*(-B - sqrt(D))/A), q = back(n);
   // wound in bundles, each across the last one
-  float best = -1.0, who = 0.0, la = 0.0;
-  for (int i = 0; i < 7; i++) { vec3 a = normalize(hash3(vec3(float(i)*3.7 + 1.0, 2.0, 5.0)) - 0.5); float l = dot(q, a), k = noise3(q*2.1 + float(i)*7.3) - ss(0.35, 0.75, abs(l)); if (k > best) { best = k; who = float(i); la = l; } }
+  float best = -9.0, who = 0.0, la = 0.0;
+  for (int i = 0; i < 6; i++) { vec3 a = AXIS[i]; float l = dot(q, a), k = sin(dot(q, a.yzx)*4.3 + float(i)*2.4) - 2.0*ss(0.35, 0.80, abs(l)); if (k > best) { best = k; who = float(i); la = l; } }
   float r = asin(clamp(la, -1.0, 1.0))*7.0 + who*0.37, f = fract(r), id = floor(r);
   float cord = sqrt(max(1.0 - pow(abs(f - 0.5)*2.0, 2.0), 0.0));
-  float dab = noise3(q*vec3(5.0, 5.0, 9.0) + who);
+  float dab = 0.5 + 0.5*sin(q.x*9.0 + 2.0*sin(q.y*7.0 + who) + q.z*6.0);
   vec3 c = mix(vec3(0.60, 0.040, 0.040), vec3(0.86, 0.120, 0.075), 0.65*hash(vec2(id, who)) + 0.35*dab)*(0.50 + 0.62*cord);
-  c += c.gbr*max(dab - 0.6, 0.0)*0.5;
   vec2 li = vec2(clamp(uAt.x/0.92 + 0.5, 0.03, 0.97), clamp((5.60 - uAt.y)/1.58, 0.03, 0.97));
-  vec3 L = unlog(texture(uLampOn, li).rgb)*uLight.x + unlog(texture(uSunOn, li).rgb)*uLight.y;
+  vec3 L = unlog(texture(uLampOn, li).rgb)*uLight.x + unlog(texture(uSunOn, li).rgb)*uLight.y; L /= 1.0 + 1.1*dot(L, vec3(0.3, 0.6, 0.1));      // in full sun it stays red
   vec3 bent = normalize(n + (vec3(hash(vec2(id, 1.0 + who)), hash(vec2(id, 2.0 + who)), dab) - 0.5)*0.55);
   float x = clamp((dot(bent, uKeyDir) + 0.35)/1.35, 0.0, 1.0); x = mix(x, 0.55*ss(0.10, 0.36, x) + 0.45*ss(0.50, 0.80, x), 0.6);
   vec3 p = c*L*(0.30 + 1.30*x)*mix(0.55, 1.0, ss(-1.0, 0.0, n.z)) + c*0.05*ss(0.5, 0.95, 1.0 - abs(dot(n, normalize(d))));
