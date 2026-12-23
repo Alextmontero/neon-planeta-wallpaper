@@ -257,7 +257,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glClear(G.GL_DEPTH_BUFFER_BIT)
         G.glDisable(G.GL_DEPTH_TEST)
         G.glDisable(G.GL_BLEND)
-        val lamp = (1f - dayNow).pow(1.3f)
+        val lamp = 1.28f * (1f - dayNow).pow(1.3f)
         var p = use("back")
         bind(p, "uNight", 0, texs["night"]!!); bind(p, "uDay", 1, texs["day"]!!); bind(p, "uLut", 2, texs["lut"]!!, G.GL_TEXTURE_3D)
         G.glUniform1f(p["uT"], time)
