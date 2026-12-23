@@ -292,11 +292,8 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         val ahead = brain.ahead
         if (under && has("shadow")) shadows(l)
         if (under && !ahead) {
-            if (has("cat")) cat(l, Room.RUG_NEAR)
-        } else if (under) {
-            rugDraw(l, lamp, 1)
-            if (has("cat")) cat(l, Room.RUG_NEAR + 0.22f)
-        }
+            if (has("cat")) cat(l)
+        } else if (under) rugDraw(l, lamp, 1)
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA); G.glDisable(G.GL_DEPTH_TEST)
         rugDraw(l, lamp, 0)
         val ball = has("yarn") && has("thread")
@@ -304,7 +301,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         // what the cat takes from the light: on the wall, on each shelf, on the floor
         if (!under || ahead) {
             if (!under && has("shadow")) shadows(l)
-            if (has("cat")) cat(l, Room.RUG_NEAR)
+            if (has("cat")) cat(l)
         }
         if (ball) {
             G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
@@ -391,7 +388,7 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
         val l = light()
         if (has("shadow")) { shadows(l); say("sombras") }
-        if (has("cat")) { cat(l, Room.RUG_NEAR); say("gato") }
+        if (has("cat")) { cat(l); say("gato") }
         return s.toString() + "dia $dayNow"
     }
 
@@ -427,12 +424,11 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         G.glDrawElements(G.GL_TRIANGLES, catCount, G.GL_UNSIGNED_SHORT, 0)
     }
 
-    /** Between the wall edge of the rug and [near] nothing of it is seen while it is under the rug. */
-    private fun cat(l: Light, near: Float) {
-        fun cut(p: Prog) { if (brain.under) G.glUniform2f(p["uCut"], Room.RUG_FAR, near) else G.glUniform2f(p["uCut"], -1f, 99f) }
+    /** Between the two edges of the rug nothing of it is seen while it is under the rug. */
+    private fun cat(l: Light) {
+        fun cut(p: Prog) { if (brain.under) G.glUniform2f(p["uCut"], Room.RUG_FAR, Room.RUG_NEAR) else G.glUniform2f(p["uCut"], -1f, 99f) }
         val c = COATS[coat.coerceIn(0, COATS.size - 1)]
-        G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDepthFunc(G.GL_LEQUAL);     // it may be drawn twice in one picture
-        G.glDisable(G.GL_BLEND)
+        G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDisable(G.GL_BLEND)
         var p = use("cat")
         bind(p, "uLut", 0, texs["lut"]!!, G.GL_TEXTURE_3D); bind(p, "uShade", 1, shadeTex)
         G.glUniform4fv(p["uView"], 1, view, 0)
