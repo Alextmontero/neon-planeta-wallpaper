@@ -27,7 +27,6 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         private val RIM_DIR = V3(-0.7f, 0.5f, 0.6f).unit()
         private val LAMP = Light(V3(-1.9f, -2.3f, 2.55f).unit(), floatArrayOf(2.4f, 1.55f, 0.82f), floatArrayOf(0.22f, 0.18f, 0.155f), floatArrayOf(0.14f, 0.08f, 0.045f), floatArrayOf(0.75f, 0.48f, 0.26f), 0.72f, 0.10f)
         private val SUN = Light(V3(-0.80f, -0.45f, 0.75f).unit(), floatArrayOf(2.6f, 2.25f, 1.8f), floatArrayOf(0.46f, 0.51f, 0.60f), floatArrayOf(0.30f, 0.24f, 0.18f), floatArrayOf(0.55f, 0.58f, 0.62f), 0.74f, 0.030f)
-        private val SHELVES = floatArrayOf(Room.SHELF1, -0.95f, 0.60f, Room.SHELF2, -0.60f, 0.95f)
         private val SHELF = arrayOf(floatArrayOf(Room.SHELF1, -0.95f, 0.60f), floatArrayOf(Room.SHELF2, -0.60f, 0.95f))
 
         /** Position on the rug in widget units, or null. Same bend as rug.frag. */
@@ -394,10 +393,16 @@ class CatRenderer(ctx: Context) : SceneRenderer(ctx, "cat", 1120, 1000) {
         return s.toString() + "dia $dayNow"
     }
 
+    private val stops = FloatArray(8)
     private fun shadows(l: Light) {
         val p = use("shadow")
         bind(p, "uShade", 0, shadeTex); bind(p, "uMask", 3, texs["mask"]!!)
-        G.glUniform3fv(p["uShelf[0]"], 2, SHELVES, 0)
+        // with the cat on a shelf, whatever of it hangs over the edge would leave a loose shadow on the wall, far below: none then
+        for (i in 0..1) {
+            val s = SHELF[i]; val on = ((brain.centre.z - 0.15f - s[0] + 0.12f) / 0.12f).coerceIn(0f, 1f)
+            stops[i * 4] = s[0]; stops[i * 4 + 1] = s[1] - 0.4f * on; stops[i * 4 + 2] = s[2] + 0.4f * on; stops[i * 4 + 3] = 0.226f + 1.5f * on
+        }
+        G.glUniform4fv(p["uShelf[0]"], 2, stops, 0)
         G.glUniformMatrix4fv(p["uSun"], 1, false, sun, 0)
         G.glUniform3f(p["uKeyDir"], l.dir.x, l.dir.y, l.dir.z)
         G.glUniform4fv(p["uBall[0]"], 16, brain.body.balls, 0)
