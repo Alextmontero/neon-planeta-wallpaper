@@ -25,9 +25,9 @@ class BookWallpaperService : SceneWallpaperService() {
 
     override fun hit(r: SceneRenderer, x: Float, y: Float): Hit {
         val p = BookRenderer.onPage(x, y)
-        if (p != null && p[1] > 0f) return Hit.Widget(p[0], p[1])
+        if (p != null && p[1] > 225f) return Hit.Widget(p[0], p[1])
         // the scene stands up well above its page
-        return if (p != null || (y > 420f && y < 1240f && x > 90f && x < 1350f)) Hit.Next else Hit.Scene
+        return if (p != null || (y > 480f && y < 1750f && x > 60f && x < 1380f)) Hit.Next else Hit.Scene
     }
 }
 
@@ -37,7 +37,7 @@ class BookSettingsActivity : SceneSettingsActivity() {
     override val title = "El libro desplegable"
     override val thumb get() = R.drawable.book_thumb
     override val service = BookWallpaperService::class.java
-    override val how = "Toca el libro: la página pasa y se levanta otra escena de papel con su widget."
+    override val how = "Toca la maqueta: la página pasa y se levanta otra escena de papel. Los datos están impresos en las páginas."
     override val icons = "Los iconos son los de tu móvil: colócalos abajo, sobre la mesa."
     override val listTitle = "Páginas"
     override val listNote = "Marca las que quieres ver y ordénalas con las flechas."
