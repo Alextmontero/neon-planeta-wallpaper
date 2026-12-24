@@ -12,17 +12,17 @@ import kotlin.math.min
 class BookRenderer(ctx: Context) : SceneRenderer(ctx, "book", Spread.W, Spread.H) {
 
     companion object {
-        private const val MAP = 1024
-        private const val CE = 0.76604444f; private const val SE = 0.64278761f; private const val DIST = 7f; private const val FOC = 4250f; private const val SPINE = 1220f
-        /** From the picture to the open pages: thousandths across, and towards the reader from the spine. */
+        private const val MAP = 1536
+        private const val CE = Stage.CE; private const val SE = Stage.SE; private const val DIST = Stage.DIST; private const val FOC = 3030f; private const val MID = 1560f
+        /** From the picture to the open pages: thousandths across, and towards the reader from where the scene stands. */
         fun onPage(x: Float, y: Float): FloatArray? {
-            val rx = (x - 720f) / FOC; val ry = CE + (SPINE - y) / FOC * SE; val rz = -SE + (SPINE - y) / FOC * CE
+            val q = (MID - y) / FOC; val ry = CE + q * SE; val rz = -SE + q * CE
             if (rz > -0.01f) return null
-            val k = DIST * SE / -rz; val px = rx * k; val py = -DIST * CE + ry * k
-            return if (abs(px) < 1.02f && abs(py) < 1.63f) floatArrayOf(px * 1000f, -py * 1000f) else null
+            val k = DIST * SE / -rz; val px = (x - 720f) / FOC * k; val py = -DIST * CE + ry * k
+            return if (abs(px) < 1.02f && py > Spread.Y0 - 0.02f && py < Spread.Y1 + 0.02f) floatArrayOf(px * 1000f, -py * 1000f) else null
         }
+        private val NIGHT = floatArrayOf(0.723f, 0.527f, 0.327f); private val DAY = floatArrayOf(0.927f, 0.868f, 0.77f); private val NIGHT_ROOM = floatArrayOf(0.0935f, 0.0832f, 0.096f); private val DAY_ROOM = floatArrayOf(0.48f, 0.54f, 0.60f)
         private fun mix(a: FloatArray, b: FloatArray, k: Float) = FloatArray(a.size) { a[it] + (b[it] - a[it]) * k }
-        private val FLAT = floatArrayOf(0f, 0f, 0f); private val OVER = FloatArray(3) { BookMotion.PIF }
     }
 
     override val needsDepth = true
@@ -32,7 +32,6 @@ class BookRenderer(ctx: Context) : SceneRenderer(ctx, "book", Spread.W, Spread.H
     private val levels = FloatArray(2); private var heard = false
     private var shadeTex = 0; private var shadeFbo = 0; private var bare = 0
     @Volatile private var greet = 0f
-    private val order = HashMap<Spread, IntArray>()
 
     override val lively get() = switching || book.turning || book.calm < 2.2f || heard
     /** The scene trembles a little, as when one comes back to it. */
@@ -86,54 +85,51 @@ class BookRenderer(ctx: Context) : SceneRenderer(ctx, "book", Spread.W, Spread.H
 
     private fun light(p: Prog) {
         val k = dayNow.coerceIn(0f, 1f)
-        G.glUniform3fv(p["uKey"], 1, mix(floatArrayOf(0.723f, 0.527f, 0.327f), floatArrayOf(0.927f, 0.868f, 0.77f), k), 0)
-        G.glUniform3fv(p["uAmb"], 1, mix(floatArrayOf(0.0935f, 0.0832f, 0.096f), floatArrayOf(0.48f, 0.54f, 0.60f), k), 0)
+        G.glUniform3fv(p["uKey"], 1, mix(NIGHT, DAY, k), 0)
+        G.glUniform3fv(p["uAmb"], 1, mix(NIGHT_ROOM, DAY_ROOM, k), 0)
         G.glUniform2f(p["uLight"], k, 2.1f + (1.2f - 2.1f) * k)
         bind(p, "uShade", 0, shadeTex); bind(p, "uLut", 1, texs["lut"]!!, G.GL_TEXTURE_3D)
     }
 
-    private fun cards(p: Prog, s: Spread, st: List<Stand>, tex: Int, far: FloatArray, near: FloatArray, dark: Boolean) {
-        if (st.size != s.cuts.size) return
+    private fun cards(p: Prog, s: Stage?, tex: Int, dark: Boolean) {
+        if (s == null) return
         G.glUniform1f(p["uDark"], if (dark) 1f else 0f); G.glUniform4fv(p["uView"], 1, view, 0); bind(p, "uTex", 2, tex)
-        // from the back to the front
-        for (i in order.getOrPut(s) { s.cuts.indices.sortedByDescending { val c = s.cuts[it]; if (c.near) -c.d else c.d }.toIntArray() }) {
-            val c = s.cuts[i]; val q = st[i]; if (dark && c.glow) continue
-            G.glUniform4f(p["uBox"], c.x, c.z, c.w, c.h); G.glUniform4f(p["uMove"], q.dx, q.dz, q.rot, q.size)
-            G.glUniform4f(p["uUv"], c.ax / ww, c.ay / wh, c.aw / ww, c.ah / wh)
-            G.glUniform3fv(p["uS"], 1, if (c.near) near else far, 0); G.glUniform4f(p["uHow"], c.d, q.ang, q.flex, if (c.near) -1f else 1f)
-            G.glUniform2f(p["uPin"], c.x + c.w / 2, when (c.move) { Cut.SWING -> c.z + c.h; Cut.TURN, Cut.BEAT -> c.z + c.h / 2; Cut.BOB -> 0.6f; else -> c.z })
-            G.glUniform1f(p["uAir"], if (c.glow) 0.012f else 0f)
-            if (!dark) G.glUniform1f(p["uGlow"], if (c.glow) 1.15f - 0.25f * dayNow else 0f)
+        val glow = 1.15f - 0.25f * dayNow.coerceIn(0f, 1f)
+        for (i in 0 until s.n) {
+            val q = s.quads[s.order[i]]; if (if (dark) q.glow else q.hidden) continue
+            G.glUniform3fv(p["uO"], 1, q.o, 0); G.glUniform3fv(p["uD"], 1, q.d, 0); G.glUniform3fv(p["uC"], 1, q.c, 0)
+            G.glUniform4fv(p["uBox"], 1, q.box, 0); G.glUniform4fv(p["uUv"], 1, q.uv, 0); G.glUniform4fv(p["uMove"], 1, q.move, 0); G.glUniform2fv(p["uPin"], 1, q.pin, 0)
+            G.glUniform1f(p["uFlex"], q.flex); G.glUniform1f(p["uAir"], if (q.glow) 0.012f else 0f)
+            if (!dark) { G.glUniform4fv(p["uAll"], 1, q.all, 0); G.glUniform1f(p["uGlow"], if (q.glow) glow else 0f); G.glUniform1f(p["uBoth"], if (q.both) 1f else 0f); G.glUniform1f(p["uThick"], q.thick) }
             G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, 18)
         }
     }
 
     override fun draw() {
-        val turning = book.turning; val now = spread(on.coerceAtLeast(0)); val then = spread(nextTag)
-        val leaf = book.leaf; val nearNow = if (turning) leaf else FLAT
+        val turning = book.turning; val leaf = book.leaf
         // what the lamp sees
         G.glBindVertexArray(bare)
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, shadeFbo); G.glViewport(0, 0, MAP, MAP)
         G.glEnable(G.GL_DEPTH_TEST); G.glDepthMask(true); G.glDepthFunc(G.GL_LEQUAL); G.glDisable(G.GL_BLEND); G.glClearDepthf(1f); G.glClear(G.GL_DEPTH_BUFFER_BIT)
-        if (has("dark")) { val p = use("dark"); cards(p, now, book.cur, curTex, OVER, nearNow, true); if (turning) cards(p, then, book.next, nextTex, leaf, FLAT, true) }
+        if (has("dark")) { val p = use("dark"); cards(p, book.cur, curTex, true); if (turning) cards(p, book.next, nextTex, true) }
         if (turning && has("plain")) { val p = use("plain"); G.glUniform4fv(p["uView"], 1, view, 0); G.glUniform3fv(p["uS"], 1, leaf, 0); G.glUniform1f(p["uDark"], 1f); G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, 82) }
 
         G.glBindFramebuffer(G.GL_FRAMEBUFFER, 0); G.glViewport(0, 0, sw, sh); G.glClearColor(0f, 0f, 0f, 1f); G.glClear(G.GL_DEPTH_BUFFER_BIT or G.GL_COLOR_BUFFER_BIT); G.glDisable(G.GL_DEPTH_TEST)
         var p = use("plate"); light(p)
-        bind(p, "uNight", 2, texs["night"]!!); bind(p, "uDay", 3, texs["day"]!!); bind(p, "uRoom", 4, texs["room"]!!); bind(p, "uFar", 5, curTex); bind(p, "uNear", 6, if (turning) nextTex else curTex)
+        bind(p, "uNight", 2, texs["night"]!!); bind(p, "uDay", 3, texs["day"]!!); bind(p, "uRoom", 4, texs["room"]!!); bind(p, "uLeft", 5, curTex); bind(p, "uRight", 6, if (turning) nextTex else curTex)
         G.glUniform1f(p["uMix"], dayNow); G.glUniform4fv(p["uView"], 1, view, 0)
         G.glBindVertexArray(vao); G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, 4)
 
         G.glBindVertexArray(bare)
         G.glEnable(G.GL_DEPTH_TEST); G.glEnable(G.GL_BLEND); G.glBlendFunc(G.GL_ONE, G.GL_ONE_MINUS_SRC_ALPHA)
-        p = use("card"); light(p); cards(p, now, book.cur, curTex, OVER, nearNow, false)
+        p = use("card"); light(p); cards(p, book.cur, curTex, false)
         if (turning) {
-            p = use("leaf"); light(p); bind(p, "uNear", 2, curTex); bind(p, "uFar", 3, nextTex)
+            p = use("leaf"); light(p); bind(p, "uCur", 2, curTex); bind(p, "uNext", 3, nextTex)
             G.glUniform1f(p["uDark"], 0f); G.glUniform4fv(p["uView"], 1, view, 0); G.glUniform3fv(p["uS"], 1, leaf, 0); G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, 82)
-            p = use("card"); light(p); cards(p, then, book.next, nextTex, leaf, FLAT, false)
+            p = use("card"); light(p); cards(p, book.next, nextTex, false)
         }
         G.glDisable(G.GL_BLEND); G.glDisable(G.GL_DEPTH_TEST)
     }
 
-    override fun diagnose() = "página $on, ${book.cur.size} piezas, programas " + listOf("plate", "card", "leaf", "dark", "plain").filter { has(it) }
+    override fun diagnose() = "página $on, ${book.cur?.n ?: 0} piezas, programas " + listOf("plate", "card", "leaf", "dark", "plain").filter { has(it) }
 }

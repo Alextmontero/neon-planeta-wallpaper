@@ -8,7 +8,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlin.math.abs
-import kotlin.math.floor
 
 /** A spread of the book: gathers what there is to tell and has it cut, painted and printed. Taps in page units. */
 abstract class BookWidget(key: String) : InkWidget(key) {
@@ -21,7 +20,7 @@ abstract class BookWidget(key: String) : InkWidget(key) {
             val a = ctx.assets
             Paper.title = Typeface.createFromAsset(a, "fonts/Caprasimo.ttf"); Paper.bold = Typeface.createFromAsset(a, "fonts/Fraunces-Bold.ttf"); Paper.medium = Typeface.createFromAsset(a, "fonts/Fraunces-Medium.ttf")
         }
-        val SPREADS by lazy { listOf(Prefs.P_WEATHER to WeatherPop.SPREAD, Prefs.P_AGENDA to AgendaPop.SPREAD, Prefs.P_MUSIC to MusicPop.SPREAD, Prefs.P_REMIND to RemindPop.SPREAD, Prefs.P_SKY to SkyPop.SPREAD, Prefs.P_SCREEN to ScreenPop.SPREAD, Prefs.P_SYSTEM to SystemPop.SPREAD) }
+        val SPREADS by lazy { listOf(Prefs.P_WEATHER to WeatherPop.Set, Prefs.P_AGENDA to AgendaPop.Set, Prefs.P_MUSIC to MusicPop.Set, Prefs.P_REMIND to RemindPop.Set, Prefs.P_SKY to SkyPop.Set, Prefs.P_SCREEN to ScreenPop.Set, Prefs.P_SYSTEM to SystemPop.Set) }
     }
 }
 
@@ -32,14 +31,13 @@ class BookWeather(private val ctx: Context, private val src: WeatherSource) : Bo
 }
 
 class BookMusic(private val music: MusicTracker) : BookWidget(Prefs.P_MUSIC) {
-    // the page is printed anew every five seconds, not every one
-    override fun stamp(): Long { val s = music.snapshot(); return music.version * 1_000_000L + (music.positionMs() / 5_000) * 2 + if (s.playing) 1 else 0 }
+    // the page is printed anew every ten seconds, not every one
+    override fun stamp(): Long { val s = music.snapshot(); return music.version * 1_000_000L + (music.positionMs() / 10_000) * 2 + if (s.playing) 1 else 0 }
     override fun page(): PopUp { val s = music.snapshot(); return MusicPop(s.hasSession, s.title.ifEmpty { "Sin título" }, s.artist, s.art, s.playing, if (s.durationMs > 0) music.positionMs().toFloat() / s.durationMs else 0f, if (s.durationMs > 0) WidgetData.mmss(s.durationMs) else "") }
     override fun onTap(ctx: Context, x: Float, y: Float): Boolean {
         if (!music.snapshot().hasSession) return false
-        if (y > MusicPop.BY - 240f) { when { x < -230f -> music.previous(); x > 230f -> music.next(); else -> music.playPause() }; return true }
-        if (y < 780f) { music.openApp(); return true }
-        return false
+        if (x > 0f) { when { x < 370f -> music.previous(); x > 630f -> music.next(); else -> music.playPause() } } else music.openApp()
+        return true
     }
 }
 
@@ -47,7 +45,7 @@ class BookAgenda(private val ctx: Context, private val src: AgendaSource) : Book
     override fun stamp() = minute() * 1000 + src.version + if (src.hasPermission()) 500 else 0
     override fun tick() = src.tick()
     override fun onShown() = src.invalidate()
-    override fun onTap(ctx: Context, x: Float, y: Float): Boolean { if (y < 170f) return false; WidgetData.openCalendar(ctx); return true }
+    override fun onTap(ctx: Context, x: Float, y: Float): Boolean { WidgetData.openCalendar(ctx); return true }
     override fun page(): PopUp {
         val now = System.currentTimeMillis(); val c = Calendar.getInstance()
         val evs = if (src.hasPermission()) src.today.filter { it.end > now || it.allDay }.take(4) else emptyList()
@@ -62,9 +60,10 @@ class BookReminders(private val ctx: Context) : BookWidget(Prefs.P_REMIND) {
     override fun stamp() = minute() * 10_000L + ReminderStore.version(ctx)
     override fun page(): PopUp { val all = ReminderStore.all(ctx); val now = System.currentTimeMillis(); return RemindPop(all.take(RemindPop.ROWS).map { RemindPop.Item(it.text, if (it.due > 0) ReminderStore.whenText(ctx, it.due) else "", it.due in 1 until now) }, all.size) }
     override fun onTap(ctx: Context, x: Float, y: Float): Boolean {
-        if (y > 1345f && abs(x) < 480f) { WidgetData.addReminder(ctx); return true }
-        val all = ReminderStore.all(ctx); val i = floor((y - (RemindPop.Y0 - RemindPop.DY / 2)) / RemindPop.DY).toInt()
-        if (x < -640f && i in 0 until minOf(RemindPop.ROWS, all.size)) { ReminderStore.complete(ctx, all[i].id); return true }
+        val all = ReminderStore.all(ctx)
+        // the box of a row, with room for a finger
+        for (i in 0 until minOf(RemindPop.ROWS, all.size)) { val cx = RemindPop.rowX(i) + 38f; val cy = RemindPop.rowY(i) - 20f; if (abs(x - cx) < 95f && abs(y - cy) < 84f) { ReminderStore.complete(ctx, all[i].id); return true } }
+        if (x > 200f && x < 800f && y > (if (all.size > 3) 620f else 440f)) { WidgetData.addReminder(ctx); return true }
         return false
     }
 }
