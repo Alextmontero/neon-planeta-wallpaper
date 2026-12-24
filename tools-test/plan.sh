@@ -6,3 +6,4 @@ two(){ adb shell am force-stop com.android.wallpaper.livepicker; adb shell am fo
 LIGHT=1; two book_ .BookWallpaperService weather,agenda,sky,screen a0 20; for i in 1 2 3; do adb shell input tap 360 600; for j in 1 2 3 4 5; do shot a$i$j; done; sleep 4; shot a${i}z; done
 LIGHT=2; two book_ .BookWallpaperService music,remind,system b0 20; for i in 1 2; do adb shell input tap 360 600; for j in 1 2 3; do shot b$i$j; done; sleep 4; shot b${i}z; done
 adb shell am start -n $P/.BookSettingsActivity; sleep 8; shot s1
+ 
