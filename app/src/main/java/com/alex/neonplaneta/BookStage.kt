@@ -46,6 +46,8 @@ abstract class Spread(val name: String) {
     var fit = 1f; private set
     /** Figures that the model itself shows, from 0 to 1. */
     @Volatile var data = FloatArray(0)
+    /** How fast what turns is turning just now. */
+    @Volatile var pace = 1f
 
     companion object {
         const val W = 2048; const val H = 2048
@@ -133,7 +135,7 @@ class Stage(val spread: Spread) {
     companion object { const val PIF = PI.toFloat(); const val CE = 0.69465837f; const val SE = 0.71933980f; const val DIST = 5f }
     private class State { var q = 0f; var v = 0f; var w = 0f; var wv = 0f; var turn = 0f; var up = 0f; var dx = 0f; var dz = 0f; var rot = 0f; var size = 1f; var grow = 0f }
     private val st = Array(spread.groups.size) { State().also { s -> s.turn = spread.groups[it].phase } }
-    private var was = -1f; private var speed = 0f
+    private var was = -1f; private var speed = 0f; private var pace = spread.pace
     var quads: Array<Quad>; private set
     var n = 0; private set
     val order: IntArray
@@ -147,6 +149,7 @@ class Stage(val spread: Spread) {
         val half = (aL - aR) / 2; if (was < 0f) was = half
         val sp = (half - was) / dt; val a = ((sp - speed) / dt).coerceIn(-60f, 60f); was = half; speed = sp
         val open = min(1f, half / (PIF / 2)); val shy = min(1f, half / 0.6f)
+        pace += (spread.pace - pace) * min(1f, dt * 0.9f)
         for (i in st.indices) {
             val s = st[i]; val g = spread.groups[i]; val own = 0.85f + 0.3f * ((g.seed * 0.618f) % 1f)
             // card is stiff: it lags behind its page and rings for a moment, the tall pieces more slowly
@@ -166,9 +169,9 @@ class Stage(val spread: Spread) {
                 Spread.BOB -> { s.dz += Drift.two(t * 0.24f, g.seed) * 0.028f * life * g.amp; s.turn += g.spin * dt * life }
                 Spread.WAVE -> { s.dz += (-0.03f + 0.07f * lv + 0.014f * sin(t * 1.3f + g.seed)) * g.amp * (0.3f + 0.7f * life); s.dx = sin(t * 0.55f + g.seed) * 0.045f * life * g.amp }
                 Spread.BEAT -> s.dz += (lv - 0.35f) * g.amp
-                Spread.SPIN -> s.turn += g.spin * dt * life
+                Spread.SPIN -> s.turn += g.spin * dt * life * pace
                 Spread.SWAY -> s.turn = (Drift.two(t * 0.5f, g.seed) * 0.5f + 0.25f * sin(t * 2.1f + g.seed)) * life * g.amp
-                Spread.RIDE -> { s.turn += g.spin * dt * life; s.dz += sin(t * 2.3f + g.seed * 1.7f) * 0.022f * life * (0.7f + lv) * g.amp }
+                Spread.RIDE -> { s.turn += g.spin * dt * life * pace; s.dz += sin(t * 2.3f + g.seed * 1.7f) * 0.022f * life * min(1f, pace) * (0.7f + lv) * g.amp }
             }
         }
         place(aL, aR, t, life)

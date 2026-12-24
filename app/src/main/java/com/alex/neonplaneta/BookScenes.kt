@@ -73,7 +73,7 @@ class WeatherPop(val hour: String, val date: String, val place: String?, val now
         }
         val tw = p.text("${now.temp}°", -900f, 505f, Paper.title, 250f, tint(now.temp), tall = 1.15f)
         val room = 800f - tw - 30f
-        p.text(place, -100f, 385f, Paper.title, 86f, ink, R, room, 58f); p.text(date, -100f, 485f, Paper.bold, 72f, Paper.SOFT, R, room, 54f)
+        p.text(place, -100f, 385f, Paper.title, 86f, ink, R, room, 40f); p.text(date, -100f, 485f, Paper.bold, 72f, Paper.SOFT, R, room, 54f)
         p.line(-890f, 575f, -110f, 575f, 5f, ink)
         val r = if (now.hi != null && now.lo != null) "${now.hi}° / ${now.lo}°" else ""; val rw = if (r.isEmpty()) 0f else p.text(r, -100f, 715f, Paper.bold, 84f, Paper.SOFT, R)
         p.text(Icons.describe(now.code), -895f, 715f, Paper.title, 98f, Paper.RED, L, 790f - rw - 20f, 62f)

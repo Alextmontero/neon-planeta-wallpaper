@@ -61,7 +61,7 @@ class RemindPop(val items: List<Item>, val total: Int) : PopUp(Set) {
             p.text(q.text, x + 100f, y + if (q.due.isEmpty()) 12f else -16f, Paper.bold, 70f, room = 715f, least = 54f)
             if (q.due.isNotEmpty()) p.text(q.due, x + 100f, y + 48f, Paper.medium, 48f, if (q.late) Paper.RED else Paper.SOFT, room = 715f)
         }
-        val by = if (items.size > 3) 704f else 565f; p.flat(p.box(230f, by - 66f, 770f, by + 66f, 46f), ink); p.text(if (total > ROWS) "+ Añadir  ·  ${total - ROWS} más" else "+ Añadir", 500f, by + 26f, Paper.title, 72f, Paper.CREAM, C, 480f, 44f)
+        val by = if (items.size > 3) 704f else 565f; p.flat(p.box(230f, by - 66f, 770f, by + 66f, 46f), ink); p.text(if (total > ROWS) "+ Añadir (${total - ROWS} más)" else "+ Añadir", 500f, by + 26f, Paper.title, 72f, Paper.CREAM, C, 480f, 44f)
     }
     override fun cut(p: Paper, a: Art) {
         val s = Set; val bark = k(0xFF8A5B3E); val wood = k(0xFFCF9A5E)
@@ -276,6 +276,7 @@ class SystemPop(val level: Int, val charging: Boolean, val sub: String, val temp
             p.text(q.first, 95f, y, Paper.title, 88f, room = 400f); p.text((if (i == 0) "%.0f" else "%.1f").format(ES, q.second.first) + " de %.0f GB".format(ES, q.second.second), 908f, y, Paper.bold, 62f, Paper.SOFT, R, 440f); p.bar(95f, 908f, y + 70f, q.second.first / max(0.1f, q.second.second), if (i == 0) k(0xFFD98F2E) else k(0xFF7B5A94), 44f) }
     }
     private val ES = Locale("es", "ES")
+    init { Set.pace = if (charging) 2.4f else 1f }
     override fun cut(p: Paper, a: Art) {
         val s = Set; val red = if (level < 20 && !charging) k(0xFFE0402A) else k(0xFFD0432F); val white = k(0xFFFBF4E6); val iron = k(0xFF38485A)
         when (a) {

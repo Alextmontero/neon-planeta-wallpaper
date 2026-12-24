@@ -152,6 +152,8 @@ class MusicPop(val on: Boolean, val title: String, val artist: String, val art: 
         if (playing) for (g in intArrayOf(-1, 1)) p.flat(p.box(500f + g * 32f - 17f, by - 66f, 500f + g * 32f + 17f, by + 66f, 7f), Paper.CREAM) else p.flat(p.poly(464f, by - 76f, 566f, by, 464f, by + 76f), Paper.CREAM)
     }
     companion object { const val BY = 470f }
+    // it only goes round while there is music
+    init { Set.pace = if (playing) 1f else 0f }
     private fun sleeve(p: Paper, r: RectF) { p.flat(p.box(r.left, r.top, r.right, r.bottom), k(0xFFE9A63A)); p.c.save(); p.c.translate(r.centerX(), r.centerY()); p.c.scale(1f, r.height() / r.width()); val q = r.width() * 0.44f; p.glue(p.circle(0f, 0f, q), k(0xFF26242C)); for (x in floatArrayOf(0.85f, 0.7f, 0.55f)) p.line(p.circle(0f, 0f, q * x), 3f, k(0xFF45424E)); p.glue(p.circle(0f, 0f, q * 0.36f), k(0xFFD0432F)); p.flat(p.circle(0f, 0f, 9f), Paper.CREAM); p.c.restore() }
 
     override fun cut(p: Paper, a: Art) {

@@ -17,8 +17,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.locks.ReentrantLock
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.concurrent.withLock
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -95,6 +97,9 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
         val bmp: Bitmap = Bitmap.createBitmap(ww, wh, Bitmap.Config.ARGB_8888)
         var dirty = false
         var tag = 0
+        /** What the picture on the GPU shows; it lags behind [tag] while a new one is being painted. */
+        @Volatile var up = 0
+        val lock = ReentrantLock()
         val mean = FloatArray(3)
     }
     private val sheets by lazy { arrayOf(Sheet(), Sheet()) }
@@ -106,8 +111,8 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
 
     protected val curTex get() = wid[shown]
     protected val nextTex get() = wid[1 - shown]
-    protected val curTag get() = sheets[shown].tag
-    protected val nextTag get() = sheets[1 - shown].tag
+    protected val curTag get() = sheets[shown].up
+    protected val nextTag get() = sheets[1 - shown].up
     /** Mean colour of the sheet, in linear light. */
     protected val curMean get() = sheets[shown].mean
     protected val nextMean get() = sheets[1 - shown].mean
@@ -116,7 +121,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
 
     fun paint(next: Boolean, tag: Int = 0, draw: (Canvas) -> Unit) {
         val s = sheets[if (next) 1 - shown else shown]
-        synchronized(s) {
+        s.lock.withLock {
             s.bmp.eraseColor(0)
             draw(Canvas(s.bmp))
             s.tag = tag
@@ -146,15 +151,21 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
     }
 
     private fun takeRequests() {
-        for (i in 0..1) synchronized(sheets[i]) {
-            if (sheets[i].dirty) {
-                G.glBindTexture(G.GL_TEXTURE_2D, wid[i])
-                GLUtils.texImage2D(G.GL_TEXTURE_2D, 0, sheets[i].bmp, 0)
-                G.glGenerateMipmap(G.GL_TEXTURE_2D)
-                sheets[i].dirty = false
-            }
+        val change = askSwitch
+        for (i in 0..1) {
+            // while a page is being painted the picture goes on with the one it has; only a change, or the first frame, waits
+            val s = sheets[i]; if (change || frames == 0) s.lock.lock() else if (!s.lock.tryLock()) continue
+            try {
+                if (s.dirty) {
+                    G.glBindTexture(G.GL_TEXTURE_2D, wid[i])
+                    GLUtils.texImage2D(G.GL_TEXTURE_2D, 0, s.bmp, 0)
+                    G.glGenerateMipmap(G.GL_TEXTURE_2D)
+                    s.dirty = false
+                }
+                s.up = s.tag
+            } finally { s.lock.unlock() }
         }
-        if (askSwitch) { askSwitch = false; beginSwitch() }
+        if (change) { askSwitch = false; beginSwitch() }
         if (askFinish) { askFinish = false; if (switching) { skipSwitch(); endSwitch() } }
         while (true) { val t = touches.poll() ?: break; touched(t[0], t[1]) }
     }
@@ -177,7 +188,7 @@ abstract class SceneRenderer(protected val ctx: Context, private val dir: String
             G.glVertexAttribPointer(0, 2, G.GL_FLOAT, false, 8, 0)
             for (i in 0..1) {
                 wid[i] = newTex(mip = true)
-                synchronized(sheets[i]) { sheets[i].dirty = true }     // a new context starts empty: send them again
+                sheets[i].lock.withLock { sheets[i].dirty = true }     // a new context starts empty: send them again
             }
             setup()
             ready = true
