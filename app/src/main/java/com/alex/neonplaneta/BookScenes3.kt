@@ -201,7 +201,7 @@ class ScreenPop(val today: String, val note: String, val less: Boolean, val week
         val ink = k(0xFF35677F); p.panels(ink)
         if (lack) { p.text("Sin acceso al uso", -500f, 565f, Paper.title, 98f, align = C, room = 820f); p.text("Permítelo en los", 500f, 515f, Paper.bold, 80f, Paper.SOFT, C, 820f); p.text("ajustes del fondo", 500f, 625f, Paper.bold, 80f, Paper.SOFT, C, 820f); return }
         val g = if (less) k(0xFF3C7D6B) else Paper.RED
-        if (note.isNotEmpty()) { val n = note.split(" que "); p.text(n[0], -905f, 400f, Paper.title, 108f, g, room = 812f); if (n.size > 1) p.text("que ${n[1]}", -905f, 500f, Paper.medium, 68f, Paper.SOFT, room = 812f) }
+        if (note.isNotEmpty()) { val n = note.split(" que "); p.text(n[0], -905f, 400f, Paper.title, 108f, g, room = 812f); if (n.size > 1) p.text("que ${n[1]}", -905f, 500f, Paper.medium, 68f, Paper.SOFT, room = 812f) } else { p.text("Hoy", -905f, 400f, Paper.title, 108f, ink); p.text("la torre roja", -905f, 500f, Paper.medium, 68f, Paper.SOFT, room = 812f) }
         p.line(-905f, 570f, -93f, 570f, 4f, ink); val w = p.text("$unlocks", -905f, 725f, Paper.title, 128f, ink, room = 400f); p.text("desbloqueos", -905f + w + 30f, 718f, Paper.bold, 70f, Paper.SOFT, room = 780f - w)
         apps.take(4).forEachIndexed { i, a -> val y = 352f + i * 122f; val m = p.text(a.second, 908f, y, Paper.title, 60f, Paper.SOFT, R); p.text(a.first, 95f, y, Paper.bold, 64f, room = 780f - m, least = 46f); p.bar(95f, 908f, y + 38f, a.third, COLOURS[i], 20f) }
     }
