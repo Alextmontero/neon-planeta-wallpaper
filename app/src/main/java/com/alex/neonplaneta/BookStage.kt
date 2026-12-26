@@ -132,7 +132,7 @@ class Quad {
 
 /** A spread in motion. Angles of the two pages it stands on: 0 lies to the right, PI to the left. */
 class Stage(val spread: Spread) {
-    companion object { const val PIF = PI.toFloat(); const val CE = 0.69465837f; const val SE = 0.71933980f; const val DIST = 5f }
+    companion object { const val PIF = PI.toFloat(); const val CE = 0.76604444f; const val SE = 0.64278761f; const val DIST = 5f }
     private class State { var q = 0f; var v = 0f; var w = 0f; var wv = 0f; var turn = 0f; var up = 0f; var dx = 0f; var dz = 0f; var rot = 0f; var size = 1f; var grow = 0f }
     private val st = Array(spread.groups.size) { State().also { s -> s.turn = spread.groups[it].phase } }
     private var was = -1f; private var speed = 0f; private var pace = spread.pace
