@@ -23,7 +23,7 @@ class AgendaPop(val day: String, val hour: Int, val minute: Int, val items: List
     object Set : Spread("agenda") {
         val COLOURS = intArrayOf(0xFFC94F3D.toInt(), 0xFF2F7F8C.toInt(), 0xFFD98F2E.toInt(), 0xFF7B5A94.toInt())
         val sky = art(1.84f, 1.36f, den = 450f); val town = art(1.86f, 0.60f, den = 520f)
-        val shaft = art(0.36f, 0.78f, den = 620f); val dial = art(0.40f, 0.40f, den = 760f); val dialSide = art(0.40f, 0.40f, den = 420f); val ledge = art(0.44f, 0.44f, den = 220f); val rim = art(0.44f, 0.035f, den = 420f)
+        val shaft = art(0.36f, 0.64f, den = 620f); val dial = art(0.40f, 0.40f, den = 760f); val dialSide = art(0.40f, 0.40f, den = 420f); val ledge = art(0.44f, 0.44f, den = 220f); val rim = art(0.44f, 0.035f, den = 420f)
         val belfry = art(0.30f, 0.17f, den = 520f); val spire = art(0.37f, 0.435f, den = 520f); val vane = art(0.16f, 0.20f, den = 520f, x = -0.08f)
         val front = List(4) { art(0.26f, 0.47f, den = 620f) }; val lights = List(4) { art(0.26f, 0.47f, den = 260f, glow = true) }; val side = List(4) { art(0.22f, 0.36f, den = 360f) }; val roof = List(4) { art(0.264f, 0.205f, den = 420f) }
         val tree = art(0.22f, 0.32f, den = 520f); val lamp = art(0.09f, 0.30f, den = 620f); val bird = art(0.13f, 0.09f, -0.045f, 620f)
@@ -33,12 +33,12 @@ class AgendaPop(val day: String, val hour: Int, val minute: Int, val items: List
         init {
             vee(sky, 0.55f, 0.13f); vee(town, 0.46f, 0.12f)
             val y = 0.26f; val g = group(tall = 0.9f)
-            block(shaft, shaft, ledge, 0f, y, 0.36f, 0.36f, 0.78f, g = g)
-            block(rim, rim, ledge, 0f, y, 0.44f, 0.44f, 0.035f, z = 0.76f, g = g); block(dial, dialSide, ledge, 0f, y, 0.40f, 0.40f, 0.40f, z = 0.79f, g = g); block(rim, rim, ledge, 0f, y, 0.44f, 0.44f, 0.035f, z = 1.18f, g = g)
-            block(belfry, belfry, ledge, 0f, y, 0.30f, 0.30f, 0.17f, z = 1.21f, g = g); ring(spire, 0f, y, 1.375f, 0.185f, 0f, 0.394f, 4, g)
-            stand(vane, 0f, y, 1.75f, g = group(SWAY) { ay = y; amp = 1.6f }).also { it.both = true; it.whole = true }
+            block(shaft, shaft, ledge, 0f, y, 0.36f, 0.36f, 0.64f, g = g)
+            block(rim, rim, ledge, 0f, y, 0.44f, 0.44f, 0.035f, z = 0.62f, g = g); block(dial, dialSide, ledge, 0f, y, 0.40f, 0.40f, 0.40f, z = 0.65f, g = g); block(rim, rim, ledge, 0f, y, 0.44f, 0.44f, 0.035f, z = 1.04f, g = g)
+            block(belfry, belfry, ledge, 0f, y, 0.30f, 0.30f, 0.17f, z = 1.07f, g = g); ring(spire, 0f, y, 1.235f, 0.185f, 0f, 0.394f, 4, g)
+            stand(vane, 0f, y, 1.61f, g = group(SWAY) { ay = y; amp = 1.6f }).also { it.both = true; it.whole = true }
             for (i in 0..3) { val q = house(front[i], side[i], roof[i], HX[i], HY[i], 0.26f, 0.22f, 0.34f, 0.13f, HT[i]); val c = cos(HT[i]); val s = sin(HT[i]); stand(lights[i], HX[i] + s * 0.11f, HY[i] - c * 0.11f, 0f, HT[i], q) }
-            for ((x, d) in listOf(-0.255f to -0.01f, 0.255f to -0.01f, -0.935f to 0.0f, 0.935f to 0.0f)) slices(tree, x, d, 0f, 2, 0.4f + x)
+            for ((x, d) in listOf(-0.215f to -0.02f, 0.215f to -0.02f, -0.935f to 0.0f, 0.935f to 0.0f)) slices(tree, x, d, 0f, 2, 0.4f + x)
             for (x in floatArrayOf(-0.605f, 0.605f)) slices(lamp, x, 0.055f, 0f, 2, 0.35f)
             // the tram goes round the square, always along the street
             val t = group(DRIFT, tall = 0.2f) { amp = 9f }; block(tram, tramSide, tramTop, 0f, -0.115f, 0.40f, 0.13f, 0.19f, g = t)
@@ -81,7 +81,7 @@ class AgendaPop(val day: String, val hour: Int, val minute: Int, val items: List
                 p.glue(p.path { moveTo(x, 20f); lineTo(x, -h); when (i % 3) { 0 -> lineTo(x + w / 2, -h - 95f); 1 -> { lineTo(x + 22f, -h - 62f); lineTo(x + w - 22f, -h - 62f) } else -> { lineTo(x + w * 0.3f, -h); lineTo(x + w * 0.3f, -h - 50f); lineTo(x + w * 0.7f, -h - 50f); lineTo(x + w * 0.7f, -h) } }; lineTo(x + w, -h); lineTo(x + w, 20f); close() }, c)
                 for (yy in 0..3) for (xx in intArrayOf(-1, 1)) p.flat(p.box(x + w / 2 + xx * w * 0.22f - 11f, -h + 34f + yy * 74f, x + w / 2 + xx * w * 0.22f + 11f, -h + 68f + yy * 74f, 3f), if ((i + yy + xx) % 3 == 0 || dark) k(0xFFFFD27A) else Paper.tone(c, 0.75f)); x += w - 6f; i++ } }
             s.shaft -> { p.flat(p.box(-180f, -780f, 180f, 10f), stone); p.bricks(-180f, -780f, 180f, 10f, stone, 30f, 6); for (q in intArrayOf(-1, 1)) p.glue(p.box(q * 160f - 22f, -780f, q * 160f + 22f, 10f), Paper.tone(stone, 0.90f), 0.6f)
-                for (y in floatArrayOf(-620f, -430f)) for (q in intArrayOf(-1, 1)) p.window(q * 58f, y + 60f, 54f, 120f, true, arch = true)
+                for (y in floatArrayOf(-545f, -372f)) for (q in intArrayOf(-1, 1)) p.window(q * 58f, y + 60f, 54f, 120f, true, arch = true)
                 p.glue(p.path { moveTo(-84f, 20f); lineTo(-84f, -150f); arcTo(RectF(-84f, -234f, 84f, -66f), 180f, 180f); lineTo(84f, 20f); close() }, gold); p.flat(p.path { moveTo(-62f, 20f); lineTo(-62f, -148f); arcTo(RectF(-62f, -208f, 62f, -88f), 180f, 180f); lineTo(62f, 20f); close() }, k(0xFF6A4030)); p.line(0f, -206f, 0f, 10f, 6f, k(0xFF4B2C22)) }
             s.dial, s.dialSide -> { p.flat(p.box(-200f, -400f, 200f, 10f), Paper.tone(stone, 1.15f)); p.line(p.box(-184f, -386f, 184f, -14f, 10f), 9f, gold); for (x in intArrayOf(-1, 1)) for (y in floatArrayOf(-352f, -48f)) p.flat(p.star(x * 150f, y, 26f), gold); clock(p, -200f, 140f) }
             s.ledge -> p.flat(p.box(-230f, -450f, 230f, 10f), k(0xFFC2A675)); s.rim -> { p.flat(p.box(-220f, -40f, 220f, 10f), gold); for (x in -7..7) p.flat(p.circle(x * 30f, -14f, 8f), Paper.tone(gold, 0.75f)) }

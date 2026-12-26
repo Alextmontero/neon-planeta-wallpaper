@@ -27,7 +27,7 @@ class BookWallpaperService : SceneWallpaperService() {
         val p = BookRenderer.onPage(x, y)
         if (p != null && p[1] > 225f) return Hit.Widget(p[0], p[1])
         // the scene stands up well above its page
-        return if (p != null || (y > 480f && y < 1750f && x > 60f && x < 1380f)) Hit.Next else Hit.Scene
+        return if (p != null || (y > 170f && y < 1440f && x > 60f && x < 1380f)) Hit.Next else Hit.Scene
     }
 }
 

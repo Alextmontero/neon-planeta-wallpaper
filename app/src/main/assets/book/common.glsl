@@ -5,8 +5,8 @@ precision highp sampler2D;
 precision highp sampler3D;
 #define PI 3.14159265
 // The book lies open sideways: x across it, y away from the reader, z up. The spine is x = 0 and the pages lie at z = 0.
-const float CE = 0.69465837, SE = 0.71933980;       // the eye looks down at forty-six degrees
-const float DIST = 5.0, FOC = 3030.0, MID = 1560.0, Y0 = -0.85, Y1 = 0.70;
+const float CE = 0.76604444, SE = 0.64278761;       // the eye looks down at forty degrees
+const float DIST = 5.0, FOC = 2990.0, MID = 1270.0, Y0 = -0.85, Y1 = 0.70;
 const vec3 LAMP = vec3(-2.4, -2.4, 4.2);
 const vec3 EYE = vec3(0.0, -DIST*CE, DIST*SE);
 // design x, y and distance to the eye

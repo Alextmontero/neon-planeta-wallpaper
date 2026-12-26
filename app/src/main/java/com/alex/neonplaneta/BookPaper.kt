@@ -71,7 +71,7 @@ class Paper(val c: Canvas) {
         return if (cut == 0) listOf(fit(s, p, room, p.textSize)) else listOf(s.substring(0, cut), fit(s.substring(cut + 1), p, room, p.textSize))
     }
     /** Printed words. The page is seen at a slant, so they are set a little taller than usual. */
-    fun text(s: String, x: Float, y: Float, t: Typeface, size: Float, col: Int = INK, align: Paint.Align = Paint.Align.LEFT, room: Float = 860f, least: Float = size * 0.72f, tall: Float = 1.24f): Float {
+    fun text(s: String, x: Float, y: Float, t: Typeface, size: Float, col: Int = INK, align: Paint.Align = Paint.Align.LEFT, room: Float = 860f, least: Float = size * 0.72f, tall: Float = 1.30f): Float {
         val p = pen(t, size, col); val q = fit(s, p, room, least); val w = p.measureText(q)
         c.save(); c.translate(when (align) { Paint.Align.LEFT -> x; Paint.Align.RIGHT -> x - w; else -> x - w / 2 }, y); c.scale(1f, tall); c.drawText(q, 0f, 0f, p); c.restore(); return w
     }
