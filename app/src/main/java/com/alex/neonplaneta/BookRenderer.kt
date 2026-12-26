@@ -21,7 +21,7 @@ class BookRenderer(ctx: Context) : SceneRenderer(ctx, "book", Spread.W, Spread.H
             val k = DIST * SE / -rz; val px = (x - 720f) / FOC * k; val py = -DIST * CE + ry * k
             return if (abs(px) < 1.02f && py > Spread.Y0 - 0.02f && py < Spread.Y1 + 0.02f) floatArrayOf(px * 1000f, -py * 1000f) else null
         }
-        private val NIGHT = floatArrayOf(0.723f, 0.527f, 0.327f); private val DAY = floatArrayOf(0.927f, 0.868f, 0.77f); private val NIGHT_ROOM = floatArrayOf(0.0935f, 0.0832f, 0.096f); private val DAY_ROOM = floatArrayOf(0.48f, 0.54f, 0.60f)
+        private val NIGHT = floatArrayOf(0.723f, 0.527f, 0.327f); private val DAY = floatArrayOf(1.203f, 1.062f, 0.834f); private val NIGHT_ROOM = floatArrayOf(0.0935f, 0.0832f, 0.096f); private val DAY_ROOM = floatArrayOf(0.303f, 0.286f, 0.255f)
         private fun mix(a: FloatArray, b: FloatArray, k: Float) = FloatArray(a.size) { a[it] + (b[it] - a[it]) * k }
     }
 
@@ -87,7 +87,7 @@ class BookRenderer(ctx: Context) : SceneRenderer(ctx, "book", Spread.W, Spread.H
         val k = dayNow.coerceIn(0f, 1f)
         G.glUniform3fv(p["uKey"], 1, mix(NIGHT, DAY, k), 0)
         G.glUniform3fv(p["uAmb"], 1, mix(NIGHT_ROOM, DAY_ROOM, k), 0)
-        G.glUniform2f(p["uLight"], k, 2.1f + (1.2f - 2.1f) * k)
+        G.glUniform2f(p["uLight"], k, 2.1f + (1.3f - 2.1f) * k)
         bind(p, "uShade", 0, shadeTex); bind(p, "uLut", 1, texs["lut"]!!, G.GL_TEXTURE_3D)
     }
 
