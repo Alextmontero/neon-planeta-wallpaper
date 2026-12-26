@@ -1,5 +1,7 @@
 uniform sampler2D uShade; uniform sampler3D uLut;
 uniform vec3 uKey, uAmb; uniform vec2 uLight;      // lamp, room; how even the light is, exposure
+// daylight is even and takes the edge off the colours: this gives it back
+vec3 vivid(vec3 c){ return max(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + 0.24*uLight.x), vec3(0.0)); }
 // how much of the lamp gets here (x) and how open to the room the place is (y)
 vec2 seen(vec3 w, vec3 n){
   vec3 p = fromLamp(w + n*0.010); vec2 c = p.xy/p.z*0.5 + 0.5; float z = p.z - 0.009;
