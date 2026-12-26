@@ -8,4 +8,4 @@ void main(){
   vec3 L = normalize(LAMP - vW); float nl = dot(n, L); vec2 l = seen(vW, nl > 0.0 ? n : -n);
   vec3 e = lampAt(vW)*(max(nl, 0.0)*l.x + max(-nl, 0.0)*0.12*vec3(1.0, 0.82, 0.60)) + uAmb*(0.72 + 0.28*n.z)*l.y;
   c *= 1.0 - 0.45*exp(-vQ.x*42.0);
-  o = vec4(look(uLut, c*e*uLight.y), 1.0); }
+  o = vec4(look(uLut, vivid(c*e*uLight.y)), 1.0); }

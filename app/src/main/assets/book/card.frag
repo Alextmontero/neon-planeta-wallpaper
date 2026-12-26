@@ -16,4 +16,4 @@ void main(){
   vec2 g = vUv*2048.0; col *= 1.0 + (vnoise(g*0.42) - 0.5)*0.07 + (vnoise(g*0.09) - 0.5)*0.04;
   vec3 L = normalize(LAMP - vW); float nl = dot(n, L); vec2 l = seen(vW, nl > 0.0 ? n : -n);
   vec3 e = lampAt(vW)*(max(nl, 0.0)*l.x + max(-nl, 0.0)*0.10) + uAmb*(0.80 + 0.20*n.z)*l.y*mix(0.62, 1.0, ss(0.0, 0.30, vZ));
-  o = vec4(look(uLut, col*e*uLight.y)*a, a); }
+  o = vec4(look(uLut, vivid(col*e*uLight.y))*a, a); }
