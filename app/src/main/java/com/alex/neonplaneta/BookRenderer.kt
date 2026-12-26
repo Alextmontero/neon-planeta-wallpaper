@@ -13,7 +13,7 @@ class BookRenderer(ctx: Context) : SceneRenderer(ctx, "book", Spread.W, Spread.H
 
     companion object {
         private const val MAP = 1536
-        private const val CE = Stage.CE; private const val SE = Stage.SE; private const val DIST = Stage.DIST; private const val FOC = 3030f; private const val MID = 1560f
+        private const val CE = Stage.CE; private const val SE = Stage.SE; private const val DIST = Stage.DIST; private const val FOC = 2990f; private const val MID = 1270f
         /** From the picture to the open pages: thousandths across, and towards the reader from where the scene stands. */
         fun onPage(x: Float, y: Float): FloatArray? {
             val q = (MID - y) / FOC; val ry = CE + q * SE; val rz = -SE + q * CE
